@@ -125,6 +125,8 @@ public class ClientInfoImpl implements ClientInfo {
       justification = "code runs in same security context as user who provided propertiesURL")
   public static Properties toProperties(URL propertiesURL) {
     var config = new PropertiesConfiguration();
+    // parse escapes and whitespace the same way java.util.Properties does
+    config.setIOFactory(new PropertiesConfiguration.JupIOFactory());
     var fileHandler = new FileHandler(config);
     fileHandler.setURL(propertiesURL);
     fileHandler.setEncoding(UTF_8.name());

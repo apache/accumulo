@@ -36,8 +36,7 @@ public class ClientInfoImplTest {
   private static Path confDir;
 
   /**
-   * A relative include is resolved against the directory containing the client properties file, for
-   * every overload.
+   * A relative include is resolved against the directory containing the client properties file.
    */
   @Test
   public void testLoadWithInclude() throws Exception {
@@ -58,7 +57,7 @@ public class ClientInfoImplTest {
   }
 
   /**
-   * A client properties file that does not exist fails with an IllegalArgumentException.
+   * A missing client properties file fails to load.
    */
   @Test
   public void testMissingFile() {
@@ -68,7 +67,7 @@ public class ClientInfoImplTest {
   }
 
   /**
-   * An include of a file that does not exist fails rather than being silently skipped.
+   * An include of a missing file fails to load.
    */
   @Test
   public void testMissingInclude() throws Exception {
