@@ -20,8 +20,6 @@ package org.apache.accumulo.core.clientImpl;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 
-import java.io.IOException;
-import java.io.InputStreamReader;
 import java.net.MalformedURLException;
 import java.net.URL;
 import java.nio.file.Path;
@@ -128,9 +126,11 @@ public class ClientInfoImpl implements ClientInfo {
   public static Properties toProperties(URL propertiesURL) {
     var config = new PropertiesConfiguration();
     var fileHandler = new FileHandler(config);
-    try (var reader = new InputStreamReader(propertiesURL.openStream(), UTF_8)) {
-      fileHandler.load(reader);
-    } catch (ConfigurationException | IOException e) {
+    fileHandler.setURL(propertiesURL);
+    fileHandler.setEncoding(UTF_8.name());
+    try {
+      fileHandler.load();
+    } catch (ConfigurationException e) {
       throw new IllegalArgumentException("Failed to load properties from " + propertiesURL, e);
     }
     Properties properties = new Properties();
