@@ -134,7 +134,11 @@ public class ClientInfoImpl implements ClientInfo {
       throw new IllegalArgumentException("Failed to load properties from " + propertiesURL, e);
     }
     Properties properties = new Properties();
-    config.getKeys().forEachRemaining(key -> properties.setProperty(key, config.getString(key)));
+    config.getKeys().forEachRemaining(key -> {
+      // a repeated key has multiple values, use the last; an empty value has none
+      String[] values = config.getStringArray(key);
+      properties.setProperty(key, values.length == 0 ? "" : values[values.length - 1]);
+    });
     return properties;
   }
 

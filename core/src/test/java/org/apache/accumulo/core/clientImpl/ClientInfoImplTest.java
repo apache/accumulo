@@ -80,7 +80,7 @@ public class ClientInfoImplTest {
   }
 
   /**
-   * When a key is repeated the last value wins, as it did with java.util.Properties.
+   * When a key is repeated, the last value wins.
    */
   @Test
   public void testDuplicateKeyLastWins() throws Exception {
@@ -91,15 +91,17 @@ public class ClientInfoImplTest {
   }
 
   /**
-   * A value containing ${...} is kept literally instead of being interpolated.
+   * A variable naming another property is interpolated, while an unknown variable is kept as is.
    */
   @Test
-  public void testNoInterpolation() throws Exception {
-    Path propsFileWithVariable = confDir.resolve("interpolation.properties");
-    Files.write(propsFileWithVariable,
-        List.of("instance.name=myinstance", "auth.token=pass${instance.name}word"));
-    assertEquals("pass${instance.name}word",
-        ClientInfoImpl.toProperties(propsFileWithVariable).getProperty("auth.token"));
+  public void testInterpolation() throws Exception {
+    Path propsFileWithVariables = confDir.resolve("interpolation.properties");
+    Files.write(propsFileWithVariables, List.of("instance.name=myinstance",
+        "auth.principal=${instance.name}-user", "auth.token=pass${unknown}word"));
+
+    Properties loaded = ClientInfoImpl.toProperties(propsFileWithVariables);
+    assertEquals("myinstance-user", loaded.getProperty("auth.principal"));
+    assertEquals("pass${unknown}word", loaded.getProperty("auth.token"));
   }
 
   /**
