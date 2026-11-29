@@ -660,7 +660,8 @@ public interface TableOperations {
      * Avoids moving and renaming the files from the source directory where they are bulk imported
      * from. The files will be used by Accumulo directly from their current location. Accumulo will
      * delete the files when it no longer references them. When the directory is empty, Accumulo
-     * will delete it.
+     * will delete it. This option defaults to false and will move files by default unless set to
+     * true.
      *
      * <p>
      * When using this, the directory containing the files must be named by calling
@@ -679,7 +680,8 @@ public interface TableOperations {
      *
      *   // TODO create some files and place them in bulkPath
      *
-     *   client.tableOperations().importDirectory(bulkPath).to(tableName).useFilesInPlace().load();
+     *   client.tableOperations().importDirectory(bulkPath).to(tableName).useFilesInPlace(true)
+     *       .load();
      * }
      *
      * }
@@ -687,7 +689,7 @@ public interface TableOperations {
      *
      * @since 4.0.0
      */
-    ImportOptions useFilesInPlace();
+    ImportOptions useFilesInPlace(boolean inPlace);
 
     /**
      * Loads the files into the table.

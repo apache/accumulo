@@ -29,6 +29,7 @@ import org.apache.accumulo.shell.Shell;
 import org.apache.accumulo.shell.Shell.Command;
 import org.apache.accumulo.shell.Token;
 import org.apache.commons.cli.CommandLine;
+import org.apache.commons.cli.Option;
 import org.apache.commons.cli.Options;
 
 public class ImportDirectoryCommand extends Command {
@@ -56,7 +57,7 @@ public class ImportDirectoryCommand extends Command {
     boolean setTime = Boolean.parseBoolean(cl.getArgs()[1]);
     int status = 0;
     shellState.getAccumuloClient().tableOperations().importDirectory(dir).to(tableName)
-        .tableTime(setTime).ignoreEmptyDir(ignore).load();
+        .tableTime(setTime).ignoreEmptyDir(ignore).useFilesInPlace(cl.hasOption('p')).load();
     return status;
   }
 
@@ -75,6 +76,11 @@ public class ImportDirectoryCommand extends Command {
     final Options opts = super.getOptions();
     opts.addOption(OptUtil.tableOpt("name of the table to import files into"));
     opts.addOption(OptUtil.ignoreEmptyDirOpt("ignore empty bulk import source directory"));
+
+    final Option inPlaceOpt =
+        new Option("p", "in-place", false, "import files in place avoiding move");
+    inPlaceOpt.setRequired(false);
+    opts.addOption(inPlaceOpt);
     return opts;
   }
 

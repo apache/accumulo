@@ -1368,10 +1368,10 @@ public class BulkNewIT extends SharedMiniClusterBase {
         writeData(fs, dir2 + "/f" + i + ".", aconf, i * 100, (i + 1) * 100 - 1);
       }
 
-      var e1 = assertThrows(AccumuloException.class,
-          () -> c.tableOperations().importDirectory(dir1).to(tableName).useFilesInPlace().load());
-      var e2 = assertThrows(AccumuloException.class,
-          () -> c.tableOperations().importDirectory(dir2).to(tableName).useFilesInPlace().load());
+      var e1 = assertThrows(AccumuloException.class, () -> c.tableOperations().importDirectory(dir1)
+          .to(tableName).useFilesInPlace(true).load());
+      var e2 = assertThrows(AccumuloException.class, () -> c.tableOperations().importDirectory(dir2)
+          .to(tableName).useFilesInPlace(true).load());
       assertEquals(
           "Unacceptable bulk directory name. Ensure directory names are allocated using the Accumulo API.",
           e1.getMessage());
@@ -1411,12 +1411,12 @@ public class BulkNewIT extends SharedMiniClusterBase {
       }
 
       assertEquals(Set.of(), listReservedBulkExtDirs(ctx));
-      c.tableOperations().importDirectory(dir1).to(tableName).useFilesInPlace().load();
+      c.tableOperations().importDirectory(dir1).to(tableName).useFilesInPlace(true).load();
       assertEquals(Set.of(new Path(dir1).getName()), listReservedBulkExtDirs(ctx));
 
       // attempt to reuse bulk dir
-      var exception = assertThrows(AccumuloException.class,
-          () -> c.tableOperations().importDirectory(dir1).to(tableName).useFilesInPlace().load());
+      var exception = assertThrows(AccumuloException.class, () -> c.tableOperations()
+          .importDirectory(dir1).to(tableName).useFilesInPlace(true).load());
       assertEquals("Bulk directory name was used by a previous bulk import operation.",
           exception.getMessage());
       // failed operation will leave a loadmap.json file behind, delete it
@@ -1425,7 +1425,7 @@ public class BulkNewIT extends SharedMiniClusterBase {
       // ensure the failed operation did not delete the reservation
       assertEquals(Set.of(new Path(dir1).getName()), listReservedBulkExtDirs(ctx));
 
-      c.tableOperations().importDirectory(dir2).to(tableName).useFilesInPlace().load();
+      c.tableOperations().importDirectory(dir2).to(tableName).useFilesInPlace(true).load();
 
       // ensure the files are still there
       assertEquals(5, fs.listStatus(path1).length);

@@ -128,8 +128,8 @@ public class BulkImport implements ImportDestinationArguments, ImportMappingOpti
   }
 
   @Override
-  public TableOperations.ImportOptions useFilesInPlace() {
-    this.useFilesInPlace = true;
+  public TableOperations.ImportOptions useFilesInPlace(boolean inPlace) {
+    this.useFilesInPlace = inPlace;
     return this;
   }
 
