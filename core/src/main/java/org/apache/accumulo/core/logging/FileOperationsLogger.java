@@ -18,8 +18,9 @@
  */
 package org.apache.accumulo.core.logging;
 
-import java.time.Duration;
 import java.util.Iterator;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 import org.apache.hadoop.fs.FileSystem;
 import org.apache.hadoop.fs.StorageStatistics;
@@ -31,42 +32,28 @@ public class FileOperationsLogger {
 
   private static final Logger LOG = LoggerFactory.getLogger(Logging.PREFIX + "file_ops");
 
-  private static final Thread FS_MONITOR_THREAD = new Thread(() -> {
-    while (true) {
-      logFilesystemMetrics();
-      try {
-        Thread.sleep(5000);
-      } catch (InterruptedException e) {
-        LOG.info("FS Ops Logging thread interrupted", e);
-        return;
-      }
-    }
-  }, "fs-ops-logger");
-
   public static boolean isEnabled() {
     return LOG.isTraceEnabled();
   }
 
-  public static void seekCalled(long position, Duration duration) {
+  public static void seekCalled(String file, long position, long nanos) {
     if (!isEnabled()) {
       return;
     }
-    LOG.debug("BCFile: seek to position {}, took {} ns", position, duration.toNanos());
+    LOG.debug("BCFile: {} seek to position {}, took {} ns", file, position, nanos);
   }
 
-  public static void readCalled(int numBytes, Duration duration) {
+  public static void readCalled(String file, int numBytes, long nanos) {
     if (!isEnabled()) {
       return;
     }
-    LOG.debug("BCFile: read {} bytes, took {} ns", numBytes, duration.toNanos());
+    LOG.debug("BCFile: {} read {} bytes, took {} ns", file, numBytes, nanos);
   }
 
-  public static synchronized void startLoggingFilesystemMetrics() {
-    if (FS_MONITOR_THREAD.isAlive()) {
-      return;
-    }
-    FS_MONITOR_THREAD.setDaemon(true);
-    FS_MONITOR_THREAD.start();
+  public static synchronized void startLoggingFileSystemMetrics(ScheduledExecutorService ex) {
+    ex.scheduleAtFixedRate(() -> {
+      logFilesystemMetrics();
+    }, 5, 5, TimeUnit.SECONDS);
   }
 
   private static void logFilesystemMetrics() {

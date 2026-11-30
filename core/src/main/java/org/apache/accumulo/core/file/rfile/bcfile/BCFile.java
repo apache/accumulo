@@ -617,11 +617,11 @@ public final class BCFile {
       }
     }
 
-    public <InputStreamType extends InputStream & Seekable> Reader(InputStreamType fin,
+    public <InputStreamType extends InputStream & Seekable> Reader(String file, InputStreamType fin,
         long fileLength, Configuration conf, CryptoService cryptoService) throws IOException {
 
       this.in = FileOperationsLogger.isEnabled()
-          ? new LoggingSeekableDataInputStream(new LoggingFilterInputStream(fin))
+          ? new LoggingSeekableDataInputStream(new LoggingFilterInputStream(fin, file))
           : new SeekableDataInputStream(fin);
       this.conf = conf;
 
@@ -675,11 +675,12 @@ public final class BCFile {
       }
     }
 
-    public <InputStreamType extends InputStream & Seekable> Reader(byte[] serializedMetadata,
-        InputStreamType fin, Configuration conf, CryptoService cryptoService) throws IOException {
+    public <InputStreamType extends InputStream & Seekable> Reader(String file,
+        byte[] serializedMetadata, InputStreamType fin, Configuration conf,
+        CryptoService cryptoService) throws IOException {
 
       this.in = FileOperationsLogger.isEnabled()
-          ? new LoggingSeekableDataInputStream(new LoggingFilterInputStream(fin))
+          ? new LoggingSeekableDataInputStream(new LoggingFilterInputStream(fin, file))
           : new SeekableDataInputStream(fin);
       this.conf = conf;
 

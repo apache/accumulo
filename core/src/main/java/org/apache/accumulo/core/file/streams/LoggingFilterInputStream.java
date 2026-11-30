@@ -21,6 +21,7 @@ package org.apache.accumulo.core.file.streams;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.concurrent.TimeUnit;
 
 import org.apache.accumulo.core.logging.FileOperationsLogger;
 import org.apache.accumulo.core.util.Timer;
@@ -29,16 +30,19 @@ import org.apache.hadoop.fs.Seekable;
 public class LoggingFilterInputStream extends FilterInputStream implements Seekable {
 
   private final Timer methodTimer = Timer.startNew();
+  private final String file;
 
-  public <StreamType extends InputStream & Seekable> LoggingFilterInputStream(StreamType in) {
+  public <StreamType extends InputStream & Seekable> LoggingFilterInputStream(StreamType in,
+      String file) {
     super(in);
+    this.file = file;
   }
 
   @Override
   public int read() throws IOException {
     methodTimer.restart();
     int read = super.read();
-    FileOperationsLogger.readCalled(read, methodTimer.elapsed());
+    FileOperationsLogger.readCalled(file, read, methodTimer.elapsed(TimeUnit.NANOSECONDS));
     return read;
   }
 
@@ -46,7 +50,7 @@ public class LoggingFilterInputStream extends FilterInputStream implements Seeka
   public int read(byte[] b) throws IOException {
     methodTimer.restart();
     int read = super.read(b);
-    FileOperationsLogger.readCalled(read, methodTimer.elapsed());
+    FileOperationsLogger.readCalled(file, read, methodTimer.elapsed(TimeUnit.NANOSECONDS));
     return read;
   }
 
@@ -54,7 +58,7 @@ public class LoggingFilterInputStream extends FilterInputStream implements Seeka
   public int read(byte[] b, int off, int len) throws IOException {
     methodTimer.restart();
     int read = super.read(b, off, len);
-    FileOperationsLogger.readCalled(read, methodTimer.elapsed());
+    FileOperationsLogger.readCalled(file, read, methodTimer.elapsed(TimeUnit.NANOSECONDS));
     return read;
   }
 
@@ -62,7 +66,7 @@ public class LoggingFilterInputStream extends FilterInputStream implements Seeka
   public void seek(long pos) throws IOException {
     methodTimer.restart();
     ((Seekable) in).seek(pos);
-    FileOperationsLogger.seekCalled(pos, methodTimer.elapsed());
+    FileOperationsLogger.seekCalled(file, pos, methodTimer.elapsed(TimeUnit.NANOSECONDS));
   }
 
   @Override
@@ -74,7 +78,7 @@ public class LoggingFilterInputStream extends FilterInputStream implements Seeka
   public boolean seekToNewSource(long targetPos) throws IOException {
     methodTimer.restart();
     boolean newSource = ((Seekable) in).seekToNewSource(targetPos);
-    FileOperationsLogger.seekCalled(targetPos, methodTimer.elapsed());
+    FileOperationsLogger.seekCalled(file, targetPos, methodTimer.elapsed(TimeUnit.NANOSECONDS));
     return newSource;
   }
 

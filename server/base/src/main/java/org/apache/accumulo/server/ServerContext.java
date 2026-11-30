@@ -135,7 +135,7 @@ public class ServerContext extends ClientContext {
     metricsInfoSupplier = memoize(() -> new MetricsInfoImpl(this));
     thriftTransportPool =
         memoize(() -> ThriftTransportPool.startNew(this::getTransportPoolMaxAgeMillis, true));
-    FileOperationsLogger.startLoggingFilesystemMetrics();
+    FileOperationsLogger.startLoggingFileSystemMetrics(sharedScheduledThreadPool.get());
   }
 
   /**
