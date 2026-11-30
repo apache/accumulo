@@ -342,6 +342,7 @@ public class GCRun implements GarbageCollectionEnvironment {
           }
         } catch (Exception e) {
           log.error("{} Exception while deleting files ", fileActionPrefix, e);
+          errors.increment();
         }
 
       };
