@@ -110,4 +110,20 @@ public class SiteConfigurationTest {
     var conf = SiteConfiguration.fromFile(sitePropsFile.toFile()).build();
     assertEquals("includedsecret", conf.get(Property.INSTANCE_SECRET));
   }
+
+  /**
+   * An include that is relative to the working directory, not to accumulo.properties, still loads.
+   */
+  @Test
+  public void testWorkingDirRelativeInclude(@TempDir Path confDir) throws Exception {
+    Path workingDirRelativeDir = Path.of("target", "SiteConfigurationTest-workingDirInclude");
+    Path includedPropsFile = workingDirRelativeDir.resolve("included.properties");
+    Path sitePropsFile = confDir.resolve("accumulo.properties");
+    Files.createDirectories(workingDirRelativeDir);
+    Files.writeString(includedPropsFile, "instance.secret=includedsecret\n");
+    Files.writeString(sitePropsFile, "include=" + includedPropsFile + "\n");
+
+    var conf = SiteConfiguration.fromFile(sitePropsFile.toFile()).build();
+    assertEquals("includedsecret", conf.get(Property.INSTANCE_SECRET));
+  }
 }

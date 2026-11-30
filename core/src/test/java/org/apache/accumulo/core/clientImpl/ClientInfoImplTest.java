@@ -104,6 +104,18 @@ public class ClientInfoImplTest {
   }
 
   /**
+   * Variables that reference each other in a cycle fail to load.
+   */
+  @Test
+  public void testCircularReference() throws Exception {
+    Path propsFileWithCycle = confDir.resolve("circular.properties");
+    Files.write(propsFileWithCycle,
+        List.of("instance.name=${auth.principal}", "auth.principal=${instance.name}"));
+    assertThrows(IllegalArgumentException.class,
+        () -> ClientInfoImpl.toProperties(propsFileWithCycle));
+  }
+
+  /**
    * A file written by java.util.Properties loads back unchanged, including escapes and whitespace.
    */
   @Test

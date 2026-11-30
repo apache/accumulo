@@ -130,17 +130,18 @@ public class ClientInfoImpl implements ClientInfo {
     var fileHandler = new FileHandler(config);
     fileHandler.setURL(propertiesURL);
     fileHandler.setEncoding(UTF_8.name());
+    Properties properties = new Properties();
     try {
       fileHandler.load();
-    } catch (ConfigurationException e) {
+      config.getKeys().forEachRemaining(key -> {
+        // a repeated key has multiple values, use the last; an empty value has none
+        String[] values = config.getStringArray(key);
+        properties.setProperty(key, values.length == 0 ? "" : values[values.length - 1]);
+      });
+    } catch (ConfigurationException | IllegalStateException e) {
+      // IllegalStateException is thrown for a circular variable reference
       throw new IllegalArgumentException("Failed to load properties from " + propertiesURL, e);
     }
-    Properties properties = new Properties();
-    config.getKeys().forEachRemaining(key -> {
-      // a repeated key has multiple values, use the last; an empty value has none
-      String[] values = config.getStringArray(key);
-      properties.setProperty(key, values.length == 0 ? "" : values[values.length - 1]);
-    });
     return properties;
   }
 
