@@ -240,7 +240,7 @@ public class SplitUtils {
       var splits = findSplits(indexIterable, calculateDesiredSplits(estimatedSize, threshold),
           splitPredicate);
       var reason = splits.isEmpty()
-          ? Optional.of(rejectedLargeRow[0] ? UnSplittableMetadata.Reason.LARGE_ROW
+          ? Optional.of(rejectedLargeRow[0] ? UnSplittableMetadata.Reason.LONG_ROW_FIELD
               : UnSplittableMetadata.Reason.NO_SPLIT_POINTS)
           : Optional.<UnSplittableMetadata.Reason>empty();
       return new SplitResult(splits, reason);
@@ -318,11 +318,6 @@ public class SplitUtils {
 
   public static boolean needsSplit(long splitThreshold, TabletMetadata tabletMetadata) {
     return tabletMetadata.getFileSize() > splitThreshold;
-  }
-
-  public static UnSplittableMetadata toUnSplittable(ServerContext context,
-      TabletMetadata tabletMetadata) {
-    return toUnSplittable(context, tabletMetadata, UnSplittableMetadata.Reason.UNKNOWN);
   }
 
   public static UnSplittableMetadata toUnSplittable(ServerContext context,

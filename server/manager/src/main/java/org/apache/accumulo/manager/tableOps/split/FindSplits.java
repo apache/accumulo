@@ -57,7 +57,6 @@ public class FindSplits extends AbstractFateOperation {
     var extent = splitInfo.getOriginal();
     var ample = env.getContext().getAmple();
     var tabletMetadata = ample.readTablet(extent);
-    Optional<UnSplittableMetadata> computedUnsplittable = Optional.empty();
 
     if (tabletMetadata == null) {
       log.trace("Table {} no longer exist, so not gonna try to find a split point for it", extent);
@@ -73,10 +72,10 @@ public class FindSplits extends AbstractFateOperation {
     // The TabletManagementIterator should normally not be trying to split if the tablet was marked
     // as unsplittable and the metadata hasn't changed so check that the metadata is different
     if (tabletMetadata.getUnSplittable() != null) {
-      computedUnsplittable =
-          Optional.of(SplitUtils.toUnSplittable(env.getContext(), tabletMetadata));
-      if (tabletMetadata.getUnSplittable().equals(computedUnsplittable.orElseThrow())
-          && tabletMetadata.getUnSplittable().getReason() != UnSplittableMetadata.Reason.UNKNOWN) {
+      var existing = tabletMetadata.getUnSplittable();
+      var computed = SplitUtils.toUnSplittable(env.getContext(), tabletMetadata,
+              existing.getReason());
+      if (existing.hashEquals(computed)) {
         log.debug("Not splitting {} because unsplittable metadata is present and did not change",
             extent);
         return null;
@@ -100,6 +99,8 @@ public class FindSplits extends AbstractFateOperation {
 
     var splitResult = SplitUtils.findSplitsWithReason(env.getContext(), tabletMetadata);
     SortedSet<Text> splits = splitResult.splitPoints();
+    boolean onlyEndRowCandidate = extent.endRow() != null && splits.size() == 1
+            && splits.contains(extent.endRow());
 
     if (extent.endRow() != null) {
       splits.remove(extent.endRow());
@@ -122,7 +123,12 @@ public class FindSplits extends AbstractFateOperation {
         // split metadata is changed
         final var context = env.getContext();
         if (SplitUtils.needsSplit(context, tabletMetadata)) {
-          var reason = splitResult.reason().orElse(UnSplittableMetadata.Reason.NO_SPLIT_POINTS);
+          if (!onlyEndRowCandidate && splitResult.reason().isEmpty()) {
+            log.debug("Split configuration changed while evaluating {}; retrying later", extent);
+            return null;
+          }
+          var reason = onlyEndRowCandidate ? UnSplittableMetadata.Reason.ROW_MANY_COLS
+                  : splitResult.reason().orElseThrow();
           var unSplittableMeta = SplitUtils.toUnSplittable(context, tabletMetadata, reason);
           log.info("Tablet {} needs to split, but no split points could be found.",
               tabletMetadata.getExtent());
