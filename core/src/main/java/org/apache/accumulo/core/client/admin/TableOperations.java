@@ -658,10 +658,17 @@ public interface TableOperations {
 
     /**
      * Avoids moving and renaming the files from the source directory where they are bulk imported
-     * from. The files will be used by Accumulo directly from their current location. Accumulo will
-     * delete the files when it no longer references them. When the directory is empty, Accumulo
-     * will delete it. This option defaults to false and will move files by default unless set to
-     * true.
+     * from. The files will be used by Accumulo directly from their current location and Accumulo
+     * will assume ownership of the files and manage them. Users should not delete, rename, or
+     * modify the files after the bulk import operation. Accumulo will delete the files when it no
+     * longer references them. When the directory is empty, Accumulo will delete it. If the
+     * directory was populated by a map reduce job it may put informational files there like
+     * {@code _SUCCESS}, these files should be removed prior to bulk import as they will eventually
+     * prevent deletion of the directory. The directory should only have imported rfiles in it,
+     * otherwise it can not be deleted after all imported rfiles are deleted.
+     *
+     * <p>
+     * This option defaults to false and will move files by default unless set to true.
      *
      * <p>
      * When using this, the directory containing the files must be named by calling
@@ -678,7 +685,8 @@ public interface TableOperations {
      *   // The path must end with bulkDir
      *   String bulkPath = "hdfs://nn1/whatever/you/want/" + bulkDir;
      *
-     *   // TODO create some files and place them in bulkPath
+     *   // TODO create some rfiles and place them in bulkPath
+     *   // TODO remove any extraneous files from bulkPath
      *
      *   client.tableOperations().importDirectory(bulkPath).to(tableName).useFilesInPlace(true)
      *       .load();
