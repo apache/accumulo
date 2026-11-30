@@ -51,7 +51,8 @@ public class FileOperationsLogger {
   }
 
   public static synchronized void startLoggingFileSystemMetrics(ScheduledExecutorService ex) {
-    ex.scheduleAtFixedRate(() -> {
+    @SuppressWarnings("unused")
+    var unused = ex.scheduleAtFixedRate(() -> {
       logFilesystemMetrics();
     }, 5, 5, TimeUnit.SECONDS);
   }
