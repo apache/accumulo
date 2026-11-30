@@ -780,7 +780,7 @@ public interface TableOperations {
    * directory named by calling this method.
    *
    * @return a directory name to be used for bulk imports
-   * @see ImportOptions#useFilesInPlace()
+   * @see ImportOptions#useFilesInPlace(boolean)
    */
   default String allocateBulkDirectory() {
     throw new UnsupportedOperationException();
