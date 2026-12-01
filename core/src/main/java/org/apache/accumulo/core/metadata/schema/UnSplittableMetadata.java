@@ -18,12 +18,14 @@
  */
 package org.apache.accumulo.core.metadata.schema;
 
+import static java.nio.charset.StandardCharsets.US_ASCII;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.security.MessageDigest;
 import java.util.Base64;
 import java.util.Objects;
 import java.util.Set;
@@ -125,7 +127,8 @@ public class UnSplittableMetadata {
     String hash = value.substring(0, separator);
     Reason reason = Reason.valueOf(value.substring(separator + 1));
     byte[] hashBytes = Base64.getDecoder().decode(hash);
-    if (hashBytes.length != 16 || !Base64.getEncoder().encodeToString(hashBytes).equals(hash)) {
+    if (hashBytes.length != 16
+        || !MessageDigest.isEqual(Base64.getEncoder().encode(hashBytes), hash.getBytes(US_ASCII))) {
       throw new IllegalArgumentException("Invalid unsplittable hash");
     }
     return new UnSplittableMetadata(HashCode.fromBytes(hashBytes), reason);
