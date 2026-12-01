@@ -77,7 +77,7 @@ public class ZooBasedConfiguration extends AccumuloConfiguration {
    */
   @Override
   public long getUpdateCount() {
-    long count = getDataVersion() + parent.getUpdateCount();
+    long count = getDataVersion();
     log.trace("update count result for: {} - data version: {} update: {}", propStoreKey,
         getDataVersion(), count);
     return count;
@@ -94,7 +94,7 @@ public class ZooBasedConfiguration extends AccumuloConfiguration {
     if (value != null) {
       return value;
     }
-    return parent.get(property);
+    return null;
   }
 
   @Override
@@ -115,7 +115,7 @@ public class ZooBasedConfiguration extends AccumuloConfiguration {
 
   @Override
   public boolean isPropertySet(final Property property) {
-    return getSnapshot().get(property.getKey()) != null || parent.isPropertySet(property);
+    return getSnapshot().get(property.getKey()) != null;
   }
 
   public @NonNull Map<String,String> getSnapshot() {
