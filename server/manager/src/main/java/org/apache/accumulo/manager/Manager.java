@@ -1155,16 +1155,6 @@ public class Manager extends AbstractServer
     balanceManager.startBackGroundTask();
     Threads.createCriticalThread("ScanServer Cleanup Thread", new ScanServerZKCleaner()).start();
 
-    coordinatorManager = new CoordinatorManager(context, this::fateClient);
-    coordinatorManager.start();
-
-    this.splitter = new Splitter(this);
-    this.splitter.start();
-
-    fateManager = new FateManager(getContext());
-    fateManager.start();
-    startFateMaintenance();
-
     setupPrimaryMetrics();
 
     ThreadPools.watchCriticalScheduledTask(context.getScheduledExecutor()
@@ -1231,6 +1221,20 @@ public class Manager extends AbstractServer
     // The manager is fully initialized. Clients are allowed to connect now.
     managerInitialized.set(true);
 
+    // Start after primary lock is advertised in zookeeper because this will look for that in
+    // zookeeper
+    coordinatorManager = new CoordinatorManager(context, this::fateClient);
+    coordinatorManager.start();
+
+    this.splitter = new Splitter(this);
+    this.splitter.start();
+
+    // Start after primary lock is advertised in zookeeper because this will look for that in
+    // zookeeper
+    fateManager = new FateManager(getContext());
+    fateManager.start();
+    startFateMaintenance();
+
     while (!isShutdownRequested() && getThriftServer().isServing()) {
       if (Thread.currentThread().isInterrupted()) {
         log.info("Server process thread has been interrupted, shutting down");
@@ -1251,6 +1255,7 @@ public class Manager extends AbstractServer
       UtilWaitThread.sleep(100);
     }
 
+    log.debug("Stopping coordinator manager");
     coordinatorManager.stop();
 
     log.debug("Shutting down fate.");
