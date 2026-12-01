@@ -33,7 +33,7 @@ public class FileOperationsLogger {
   private static final Logger LOG = LoggerFactory.getLogger(Logging.PREFIX + "file_ops");
 
   public static boolean isEnabled() {
-    return LOG.isTraceEnabled();
+    return LOG.isDebugEnabled();
   }
 
   public static void seekCalled(String file, long position, long nanos) {
