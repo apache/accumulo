@@ -194,10 +194,15 @@ public class DeadCompactionDetector {
     }
 
     if (!tabletCompactions.isEmpty()) {
-      log.trace("Read {} tablet compactions into memory from metadata table",
-          tabletCompactions.size());
       if (log.isTraceEnabled()) {
+        log.trace("Read {} tablet compactions into memory from metadata table",
+            tabletCompactions.size());
         tabletCompactions.values().forEach(tc -> log.trace("Saw {}", tc));
+        log.trace("Saw {} running compactions and {} unresponsive compactors",
+            compactors.running().size(), compactors.unresponsive().size());
+        compactors.running().forEach(ecid -> log.trace("running compaction :{}", ecid));
+        unresponsiveCounts.forEach(((hostAndPort, count) -> log
+            .trace("unresponsive compactor {} {}", count, hostAndPort)));
       }
 
       // Determine what compactions are currently running and remove those.
@@ -225,7 +230,7 @@ public class DeadCompactionDetector {
             .flatMap(fateClient -> fateClient.list(FateKey.FateKeyType.COMPACTION_COMMIT))) {
           keyStream.map(fateKey -> fateKey.getCompactionId().orElseThrow()).forEach(ecid -> {
             if (tabletCompactions.remove(ecid) != null) {
-              log.trace("Ignoring compaction {} that is committing in a fate", ecid);
+              log.trace("Ignoring compaction {} that is committing in fate", ecid);
             }
           });
         }
