@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
@@ -53,6 +54,9 @@ import org.apache.hadoop.fs.Path;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.google.common.collect.Maps;
+import com.google.common.net.HostAndPort;
+
 public class DeadCompactionDetector {
 
   private static final Logger log = LoggerFactory.getLogger(DeadCompactionDetector.class);
@@ -60,6 +64,7 @@ public class DeadCompactionDetector {
   private final ServerContext context;
   private final ScheduledThreadPoolExecutor schedExecutor;
   private final Function<FateInstanceType,FateClient<FateEnv>> fateClients;
+  private final Map<HostAndPort,Long> unresponsiveCounts = new ConcurrentHashMap<>();
 
   public DeadCompactionDetector(ServerContext context, ScheduledThreadPoolExecutor stpe,
       Function<FateInstanceType,FateClient<FateEnv>> fateClients) {
@@ -130,7 +135,10 @@ public class DeadCompactionDetector {
      */
     log.trace("Starting to look for dead compactions");
 
-    Map<ExternalCompactionId,KeyExtent> tabletCompactions = new HashMap<>();
+    record TabletCompaction(KeyExtent extent, ExternalCompactionId ecid, HostAndPort compactor) {
+    }
+
+    Map<ExternalCompactionId,TabletCompaction> tabletCompactions = new HashMap<>();
 
     // find what external compactions tablets think are running
     try (Stream<TabletMetadata> tabletsMetadata = Stream
@@ -142,8 +150,9 @@ public class DeadCompactionDetector {
             .build())
         .flatMap(TabletsMetadata::stream)) {
       tabletsMetadata.forEach(tm -> {
-        tm.getExternalCompactions().keySet().forEach(ecid -> {
-          tabletCompactions.put(ecid, tm.getExtent());
+        tm.getExternalCompactions().forEach((ecid, compactionMetadata) -> {
+          tabletCompactions.put(ecid, new TabletCompaction(tm.getExtent(), ecid,
+              HostAndPort.fromString(compactionMetadata.getCompactorId())));
         });
       });
     }
@@ -157,15 +166,22 @@ public class DeadCompactionDetector {
     }
 
     // Must get the set of running compactions after reading compaction ids from the metadata table
-    Set<ExternalCompactionId> running = null;
+    ExternalCompactionUtil.CompactorsRunningSet compactors;
     if (!orphanedCompactions.isEmpty() || !tabletCompactions.isEmpty()) {
-      running = ExternalCompactionUtil.getCompactionIdsRunningOnCompactors(context);
+      compactors = ExternalCompactionUtil.getCompactionIdsRunningOnCompactors(context);
+      // remove any compactors that are no longer unresponsive
+      unresponsiveCounts.keySet().retainAll(compactors.unresponsive());
+      // increment total times a compactor was unresponsive
+      compactors.unresponsive()
+          .forEach(hostAndPort -> unresponsiveCounts.merge(hostAndPort, 1L, Long::sum));
+    } else {
+      return;
     }
 
     // Delete any tmp files related to compaction metadata entries that were removed by split or
     // merge and are no longer running.
     if (!orphanedCompactions.isEmpty()) {
-      var runningSet = Objects.requireNonNull(running);
+      var runningSet = Objects.requireNonNull(compactors.running());
       orphanedCompactions.removeIf(rc -> runningSet.contains(rc.id()));
       Set<Path> tmpFilesToDelete = new HashSet<>();
       orphanedCompactions.forEach(rc -> {
@@ -181,7 +197,7 @@ public class DeadCompactionDetector {
       log.trace("Read {} tablet compactions into memory from metadata table",
           tabletCompactions.size());
       if (log.isTraceEnabled()) {
-        tabletCompactions.forEach((ecid, extent) -> log.trace("Saw {} for {}", ecid, extent));
+        tabletCompactions.values().forEach(tc -> log.trace("Saw {}", tc));
       }
 
       // Determine what compactions are currently running and remove those.
@@ -189,9 +205,17 @@ public class DeadCompactionDetector {
       // In order for this overall algorithm to be correct and avoid race conditions, the compactor
       // must return ids covering the time period from before reservation until after commit. If the
       // ids do not cover this time period then legitimate running compactions could be canceled.
-      running.forEach(ecid -> {
-        if (tabletCompactions.remove(ecid) != null) {
-          log.trace("Ignoring compaction {} that is running on a compactor", ecid);
+      tabletCompactions.values().removeIf(tc -> {
+        if (compactors.running().contains(tc.ecid())) {
+          log.trace("Ignoring compaction {} that is running on a compactor", tc.ecid);
+          return true;
+        } else if (unresponsiveCounts.containsKey(tc.compactor)
+            && unresponsiveCounts.get(tc.compactor) <= 2) {
+          log.trace("Ignoring compaction {} that is on an unresponsive compactor {}", tc.ecid,
+              tc.compactor);
+          return true;
+        } else {
+          return false;
         }
       });
 
@@ -210,10 +234,11 @@ public class DeadCompactionDetector {
       // Everything left in tabletCompactions is no longer running anywhere and should be failed.
       // Its possible that a compaction committed while going through the steps above, if so then
       // that is ok and marking it failed will end up being a no-op.
-      tabletCompactions.forEach((ecid, extent) -> {
-        log.info("Compaction believed to be dead, failing it: id: {}, extent: {}", ecid, extent);
+      tabletCompactions.values().forEach(tc -> {
+        log.info("Compaction believed to be dead, failing it: {}}", tc);
       });
-      CompactionCoordinator.compactionsFailed(context, tabletCompactions);
+      CompactionCoordinator.compactionsFailed(context,
+          Maps.transformValues(tabletCompactions, tc -> tc == null ? null : tc.extent));
       log.trace("Finished looking for dead compactions");
     }
   }

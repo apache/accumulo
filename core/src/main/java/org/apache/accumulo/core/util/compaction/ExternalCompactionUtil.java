@@ -25,6 +25,7 @@ import static org.apache.accumulo.core.util.threads.ThreadPoolNames.COMPACTOR_RU
 import static org.apache.accumulo.core.util.threads.ThreadPoolNames.COMPACTOR_RUNNING_COMPACTION_IDS_POOL;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -190,7 +191,7 @@ public class ExternalCompactionUtil {
   }
 
   private static ExternalCompactionId getRunningCompactionId(HostAndPort compactorAddr,
-      ClientContext context) {
+      ClientContext context, Set<HostAndPort> unresponsive) {
     CompactorService.Client client = null;
     try {
       client = ThriftUtil.getClient(ThriftClientTypes.COMPACTOR, compactorAddr, context);
@@ -200,6 +201,7 @@ public class ExternalCompactionUtil {
       }
     } catch (TException e) {
       LOG.debug("Failed to contact compactor {}", compactorAddr, e);
+      unresponsive.add(compactorAddr);
     } finally {
       ThriftUtil.returnClient(client, context);
     }
@@ -290,17 +292,21 @@ public class ExternalCompactionUtil {
     }
   }
 
-  public static Set<ExternalCompactionId>
-      getCompactionIdsRunningOnCompactors(ClientContext context) {
+  public record CompactorsRunningSet(Set<ExternalCompactionId> running,
+      Set<HostAndPort> unresponsive) {
+  }
+
+  public static CompactorsRunningSet getCompactionIdsRunningOnCompactors(ClientContext context) {
     final ExecutorService executor = ThreadPools.getServerThreadPools()
         .getPoolBuilder(COMPACTOR_RUNNING_COMPACTION_IDS_POOL).numCoreThreads(16).build();
 
+    Set<HostAndPort> unresponsive = Collections.synchronizedSet(new HashSet<>());
     Set<ServiceLockPath> compactors = context.getServerPaths()
         .getCompactor(ResourceGroupPredicate.ANY, AddressSelector.all(), true);
     List<Future<ExternalCompactionId>> futures = new ArrayList<>(compactors.size());
     compactors.forEach(slp -> {
       final HostAndPort hp = HostAndPort.fromString(slp.getServer());
-      futures.add(executor.submit(() -> getRunningCompactionId(hp, context)));
+      futures.add(executor.submit(() -> getRunningCompactionId(hp, context, unresponsive)));
     });
     executor.shutdown();
 
@@ -320,7 +326,7 @@ public class ExternalCompactionUtil {
       }
     });
 
-    return runningIds;
+    return new CompactorsRunningSet(runningIds, unresponsive);
   }
 
   public static int countCompactors(ResourceGroupId group, ClientContext context) {
