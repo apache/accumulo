@@ -32,6 +32,7 @@ import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
 
+import org.apache.accumulo.core.client.AccumuloClient;
 import org.apache.accumulo.core.client.AccumuloException;
 import org.apache.accumulo.core.client.AccumuloSecurityException;
 import org.apache.accumulo.core.client.IteratorSetting;
@@ -646,14 +647,57 @@ public interface TableOperations {
      * @param value override the time values in the input files, and use the current time for all
      *        mutations
      */
-    ImportMappingOptions tableTime(boolean value);
+    ImportOptions tableTime(boolean value);
 
     /**
      * Ignores empty bulk import source directory, rather than throwing an IllegalArgumentException.
      *
      * @since 2.1.0
      */
-    ImportMappingOptions ignoreEmptyDir(boolean ignore);
+    ImportOptions ignoreEmptyDir(boolean ignore);
+
+    /**
+     * Avoids moving and renaming the files from the source directory where they are bulk imported
+     * from. The files will be used by Accumulo directly from their current location and Accumulo
+     * will assume ownership of the files and manage them. Users should not delete, rename, or
+     * modify the files after the bulk import operation. Accumulo will delete the files when it no
+     * longer references them. When the directory is empty, Accumulo will delete it. If the
+     * directory was populated by a map reduce job it may put informational files there like
+     * {@code _SUCCESS}, these files should be removed prior to bulk import as they will eventually
+     * prevent deletion of the directory. The directory should only have imported rfiles in it,
+     * otherwise it can not be deleted after all imported rfiles are deleted.
+     *
+     * <p>
+     * This option defaults to false and will move files by default unless set to true.
+     *
+     * <p>
+     * When using this, the directory containing the files must be named by calling
+     * {@link #allocateBulkDirectory()}. An allocated bulk directory name can only be used for one
+     * bulk import operation, attempting to reuse it will fail.
+     *
+     * <pre>
+     * {@code
+     * // Example of how to properly use this API
+     * void bulkImport(AccumuloClient client, String tableName) {
+     *
+     *   String bulkDir = client.tableOperations().allocateBulkDirectory();
+     *
+     *   // The path must end with bulkDir
+     *   String bulkPath = "hdfs://nn1/whatever/you/want/" + bulkDir;
+     *
+     *   // TODO create some rfiles and place them in bulkPath
+     *   // TODO remove any extraneous files from bulkPath
+     *
+     *   client.tableOperations().importDirectory(bulkPath).to(tableName).useFilesInPlace(true)
+     *       .load();
+     * }
+     *
+     * }
+     * </pre>
+     *
+     * @since 4.0.0
+     */
+    ImportOptions useFilesInPlace(boolean inPlace);
 
     /**
      * Loads the files into the table.
@@ -736,6 +780,17 @@ public interface TableOperations {
    * @since 2.0.0
    */
   default ImportDestinationArguments importDirectory(String directory) {
+    throw new UnsupportedOperationException();
+  }
+
+  /**
+   * When bulk importing files and leaving them in place (not moving them), the files must be in a
+   * directory named by calling this method.
+   *
+   * @return a directory name to be used for bulk imports
+   * @see ImportOptions#useFilesInPlace(boolean)
+   */
+  default String allocateBulkDirectory() {
     throw new UnsupportedOperationException();
   }
 
