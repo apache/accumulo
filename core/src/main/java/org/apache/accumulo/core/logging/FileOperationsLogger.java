@@ -33,21 +33,21 @@ public class FileOperationsLogger {
   private static final Logger LOG = LoggerFactory.getLogger(Logging.PREFIX + "file_ops");
 
   public static boolean isEnabled() {
-    return LOG.isDebugEnabled();
+    return LOG.isTraceEnabled();
   }
 
   public static void seekCalled(String file, long position, long nanos) {
     if (!isEnabled()) {
       return;
     }
-    LOG.debug("BCFile: {} seek to position {}, took {} ns", file, position, nanos);
+    LOG.trace("BCFile: {} seek to position {}, took {} ns", file, position, nanos);
   }
 
   public static void readCalled(String file, int numBytes, long nanos) {
     if (!isEnabled()) {
       return;
     }
-    LOG.debug("BCFile: {} read {} bytes, took {} ns", file, numBytes, nanos);
+    LOG.trace("BCFile: {} read {} bytes, took {} ns", file, numBytes, nanos);
   }
 
   public static synchronized void startLoggingFileSystemMetrics(ScheduledExecutorService ex) {
@@ -66,7 +66,7 @@ public class FileOperationsLogger {
       Iterator<LongStatistic> ops = stats.getLongStatistics();
       while (ops.hasNext()) {
         LongStatistic op = ops.next();
-        LOG.debug("Global DFS Metric {} has value {}", op.getName(), op.getValue());
+        LOG.trace("Global DFS Metric {} has value {}", op.getName(), op.getValue());
       }
     }
   }
