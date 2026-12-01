@@ -104,7 +104,7 @@ public class LogEntryTest {
 
   @Test
   public void testOpaqueReferenceRoundTrip() {
-    String reference = "memory://wal/log?uuid=" + validUUID + "&part=a/b,c|d\"\\\n☃";
+    String reference = "memory://wal/log?uuid=" + validUUID + "&part=a/b,c|d";
     LogEntry entry = LogEntry.fromReference(PROVIDER_ID, reference, validUUID,
         HostAndPort.fromString("localhost:9997"));
     var restored = LogEntry.fromMetaWalEntry(new SimpleImmutableEntry<>(

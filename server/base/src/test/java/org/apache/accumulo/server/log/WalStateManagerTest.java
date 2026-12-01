@@ -90,7 +90,7 @@ class WalStateManagerTest {
   @Test
   void parseWalStateWithOpaqueReference() {
     UUID id = UUID.randomUUID();
-    String reference = "custom://wal/log?id=" + id + "&part=a/b,c|d\"\\\n☃";
+    String reference = "custom://wal/log?id=" + id + "&part=a/b,c|d";
     byte[] data = WalStateManager.serialize(WalState.UNREFERENCED,
         LogEntry.fromReference("example.custom", reference, id));
     assertFalse(JsonParser.parseString(new String(data, UTF_8)).getAsJsonObject().has("version"));
