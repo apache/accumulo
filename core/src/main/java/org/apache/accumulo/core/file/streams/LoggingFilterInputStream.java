@@ -42,7 +42,7 @@ public class LoggingFilterInputStream extends FilterInputStream implements Seeka
   public int read() throws IOException {
     methodTimer.restart();
     int read = super.read();
-    FileOperationsLogger.readCalled(file, read, methodTimer.elapsed(TimeUnit.NANOSECONDS));
+    FileOperationsLogger.readCalled(file, read < 0 ?  read : 1, methodTimer.elapsed(TimeUnit.NANOSECONDS));
     return read;
   }
 
