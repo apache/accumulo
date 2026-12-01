@@ -111,8 +111,8 @@ public class TabletManagementIterator extends WholeRowIterator {
     var unsplittable = tm.getUnSplittable();
     if (unsplittable != null) {
       return !unsplittable.hashEquals(UnSplittableMetadata.toUnSplittable(tm.getExtent(),
-              splitConfig.splitThreshold, splitConfig.maxEndRowSize, splitConfig.maxFilesToOpen,
-              tm.getFiles(), unsplittable.getReason()));
+          splitConfig.splitThreshold, splitConfig.maxEndRowSize, splitConfig.maxFilesToOpen,
+          tm.getFiles(), unsplittable.getReason()));
     }
 
     // If unsplittable is not set at all then check if over split threshold

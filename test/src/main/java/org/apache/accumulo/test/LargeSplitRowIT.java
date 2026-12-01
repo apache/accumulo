@@ -48,6 +48,7 @@ import org.apache.accumulo.core.data.TableId;
 import org.apache.accumulo.core.data.Value;
 import org.apache.accumulo.core.dataImpl.KeyExtent;
 import org.apache.accumulo.core.metadata.schema.TabletMetadata;
+import org.apache.accumulo.core.metadata.schema.UnSplittableMetadata;
 import org.apache.accumulo.core.security.Authorizations;
 import org.apache.accumulo.server.split.SplitUtils;
 import org.apache.accumulo.test.fate.ManagerRepoIT_SimpleSuite;
@@ -179,8 +180,9 @@ public class LargeSplitRowIT extends SharedMiniClusterBase {
       // Verify that the unsplittable column is read correctly
       TabletMetadata tm =
           getCluster().getServerContext().getAmple().readTablet(new KeyExtent(tableId, null, null));
-      assertEquals(tm.getUnSplittable(),
-          SplitUtils.toUnSplittable(getCluster().getServerContext(), tm));
+      assertEquals(UnSplittableMetadata.Reason.LONG_ROW_FIELD, tm.getUnSplittable().getReason());
+      assertTrue(tm.getUnSplittable().hashEquals(SplitUtils
+          .toUnSplittable(getCluster().getServerContext(), tm, tm.getUnSplittable().getReason())));
 
       // Make sure all the data that was put in the table is still correct
       int count = 0;
@@ -316,7 +318,9 @@ public class LargeSplitRowIT extends SharedMiniClusterBase {
       TabletMetadata tm =
           getCluster().getServerContext().getAmple().readTablet(new KeyExtent(tableId, null, null));
       var unsplittable = tm.getUnSplittable();
-      assertEquals(unsplittable, SplitUtils.toUnSplittable(getCluster().getServerContext(), tm));
+      assertEquals(UnSplittableMetadata.Reason.LONG_ROW_FIELD, unsplittable.getReason());
+      assertTrue(unsplittable.hashEquals(SplitUtils.toUnSplittable(getCluster().getServerContext(),
+          tm, unsplittable.getReason())));
 
       // Make sure no splits occurred in the table
       assertTrue(client.tableOperations().listSplits(tableName).isEmpty());
@@ -335,8 +339,8 @@ public class LargeSplitRowIT extends SharedMiniClusterBase {
       // recheck with the computed meta is correct after property update
       tm = getCluster().getServerContext().getAmple()
           .readTablet(new KeyExtent(tableId, null, null));
-      assertEquals(tm.getUnSplittable(),
-          SplitUtils.toUnSplittable(getCluster().getServerContext(), tm));
+      assertEquals(tm.getUnSplittable(), SplitUtils.toUnSplittable(getCluster().getServerContext(),
+          tm, tm.getUnSplittable().getReason()));
 
       // Bump max end row size and verify split occurs and unsplittable column is cleaned up
       client.tableOperations().setProperty(tableName, Property.TABLE_MAX_END_ROW_SIZE.getKey(),
