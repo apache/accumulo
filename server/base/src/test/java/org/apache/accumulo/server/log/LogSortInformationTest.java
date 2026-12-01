@@ -38,19 +38,23 @@ class LogSortInformationTest {
   }
 
   @Test
-  void readsLegacyPayload() {
+  void usesFourFieldsWithoutVersionPrefix() {
     UUID sortId = UUID.randomUUID();
-    LogSortInformation expected = new LogSortInformation(sortId, DfsWalProvider.PROVIDER_ID,
-        "hdfs://nn/wal/" + sortId, "hdfs://nn/recovery/" + sortId);
-    assertEquals(expected, LogSortInformation
-        .deserialize(sortId + "|dfs|hdfs://nn/wal/" + sortId + "|hdfs://nn/recovery/" + sortId));
+    var work = new LogSortInformation(sortId, DfsWalProvider.PROVIDER_ID, "source", "destination");
+    String payload = sortId + "|accumulo.dfs|c291cmNl|ZGVzdGluYXRpb24";
+    assertEquals(payload, work.serialize());
+    assertEquals(work, LogSortInformation.deserialize(payload));
+    assertThrows(IllegalArgumentException.class,
+        () -> LogSortInformation.deserialize("v2|" + payload));
+    assertThrows(IllegalArgumentException.class, () -> LogSortInformation
+        .deserialize(sortId + "|accumulo.dfs|hdfs://nn/wal|hdfs://nn/dest"));
   }
 
   @Test
   void malformedPayload() {
     String id = UUID.randomUUID().toString();
-    for (String payload : new String[] {id + "||source|dest", id + "|bad-id|source|dest",
-        id + "|dfs||dest", id + "|dfs|source| "}) {
+    for (String payload : new String[] {id + "||c291cmNl|ZGVzdA", id + "|bad-id|c291cmNl|ZGVzdA",
+        id + "|accumulo.dfs||ZGVzdA", id + "|accumulo.dfs|c291cmNl|IA"}) {
       assertThrows(IllegalArgumentException.class, () -> LogSortInformation.deserialize(payload));
     }
     assertThrows(IllegalArgumentException.class,

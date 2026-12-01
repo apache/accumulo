@@ -29,68 +29,19 @@ import java.util.Set;
 import java.util.UUID;
 
 import org.apache.accumulo.core.tabletserver.log.LogEntry;
-import org.apache.accumulo.server.fs.VolumeManager.FileType;
 import org.apache.hadoop.fs.Path;
 
 import com.google.common.hash.Hashing;
 
 public class RecoveryPath {
 
-  /**
-   * Given a legacy path-based WAL entry, transform it to a recovery path.
-   */
-  public static Path getRecoveryPath(LogEntry logEntry) {
-    if (!logEntry.isLegacyPathReference()) {
-      throw new IllegalArgumentException(
-          "Recovery volumes are required for an opaque WAL reference");
-    }
-    return getLegacyRecoveryPath(logEntry);
-  }
-
-  /**
-   * Derive the recovery path. New opaque references use rendezvous hashing to distribute recovery
-   * logs across the configured recovery directories. Legacy path-based references continue using
-   * the recovery directory associated with their original WAL path.
-   */
+  /** Derive the recovery path using the WAL UUID and configured recovery directories. */
   public static Path getRecoveryPath(LogEntry logEntry, Collection<String> recoveryDirectories) {
-    if (logEntry.isLegacyPathReference()) {
-      return getLegacyRecoveryPath(logEntry);
-    }
-    Path recoveryDirectory = chooseRecoveryVolume(logEntry.getUniqueID(), recoveryDirectories);
-    return new Path(recoveryDirectory, logEntry.getUniqueID().toString());
+    return getRecoveryPath(logEntry.getUniqueID(), recoveryDirectories);
   }
 
-  private static Path getLegacyRecoveryPath(LogEntry logEntry) {
-    Path walPath = logEntry.getPath();
-    if (walPath.toUri().getScheme() == null || !walPath.isAbsolute()
-        || !walPath.getName().equals(logEntry.getUniqueID().toString())) {
-      throw new IllegalArgumentException("Bad WAL path " + walPath);
-    }
-
-    Path parent = walPath.getParent();
-    if (parent == null) {
-      throw new IllegalArgumentException("Bad WAL path " + walPath);
-    }
-
-    Path walDir;
-    if (parent.getName().equals(FileType.WAL.getDirectory())) {
-      // New paths are <volume>/wal/<uuid>.
-      walDir = parent;
-    } else {
-      // Legacy paths are <volume>/wal/<tserver>/<uuid>. The tserver component is not needed
-      // to determine the recovery path.
-      walDir = parent.getParent();
-      if (walDir == null || !walDir.getName().equals(FileType.WAL.getDirectory())) {
-        throw new IllegalArgumentException("Bad WAL path " + walPath);
-      }
-    }
-
-    Path volume = walDir.getParent();
-    if (volume == null) {
-      throw new IllegalArgumentException("Bad WAL path " + walPath);
-    }
-    return new Path(new Path(volume, FileType.RECOVERY.getDirectory()),
-        logEntry.getUniqueID().toString());
+  public static Path getRecoveryPath(UUID walId, Collection<String> recoveryDirectories) {
+    return new Path(chooseRecoveryVolume(walId, recoveryDirectories), walId.toString());
   }
 
   /**

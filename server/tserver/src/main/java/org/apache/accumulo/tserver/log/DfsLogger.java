@@ -469,8 +469,7 @@ public final class DfsLogger implements Comparable<DfsLogger> {
   }
 
   public Path getPath() {
-    if (!logEntry.isLegacyPathReference()
-        && !logEntry.getProviderId().equals(DfsWalProvider.PROVIDER_ID)) {
+    if (!logEntry.getProviderId().equals(DfsWalProvider.PROVIDER_ID)) {
       throw new IllegalStateException("WAL reference is opaque and is not a Hadoop path");
     }
     return new Path(logEntry.getReference());

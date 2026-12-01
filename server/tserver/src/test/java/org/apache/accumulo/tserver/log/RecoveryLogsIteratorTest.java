@@ -186,8 +186,8 @@ public class RecoveryLogsIteratorTest extends WithTestNames {
 
     assertThrows(IOException.class,
         () -> new RecoveryLogsIterator(context,
-            Collections.singletonList(ResolvedSortedLog
-                .resolve(LogEntry.fromPath(DfsWalProvider.PROVIDER_ID, destPath), fs)),
+            Collections.singletonList(ResolvedSortedLog.resolve(
+                LogEntry.fromPath(DfsWalProvider.PROVIDER_ID, destPath), new Path(destPath), fs)),
             null, null, false),
         "Finish marker should not be found for a single file.");
   }
@@ -268,8 +268,8 @@ public class RecoveryLogsIteratorTest extends WithTestNames {
         ns.create(SortedLogState.getFinishedMarkerPath(destPath));
       }
 
-      var rsl =
-          ResolvedSortedLog.resolve(LogEntry.fromPath(DfsWalProvider.PROVIDER_ID, origPath), fs);
+      var rsl = ResolvedSortedLog.resolve(LogEntry.fromPath(DfsWalProvider.PROVIDER_ID, origPath),
+          new Path(destPath), fs);
       dirs.add(rsl);
     }
   }

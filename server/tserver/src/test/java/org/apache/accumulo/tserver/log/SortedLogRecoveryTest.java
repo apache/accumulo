@@ -230,8 +230,8 @@ public class SortedLogRecoveryTest extends WithTestNames {
         logSorter.writeBuffer(destPath, buffer, parts);
 
         ns.create(SortedLogState.getFinishedMarkerPath(destPath)).close();
-        dirs.add(
-            ResolvedSortedLog.resolve(LogEntry.fromPath(DfsWalProvider.PROVIDER_ID, origPath), fs));
+        dirs.add(ResolvedSortedLog.resolve(LogEntry.fromPath(DfsWalProvider.PROVIDER_ID, origPath),
+            new Path(destPath), fs));
       }
       // Recover
       SortedLogRecovery recovery = new SortedLogRecovery(context, fileLenCache, cacheProvider);

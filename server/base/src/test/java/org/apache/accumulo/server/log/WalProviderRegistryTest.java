@@ -30,14 +30,16 @@ import org.junit.jupiter.api.Test;
 class WalProviderRegistryTest {
 
   @Test
-  void providerIdsMustBeAlphanumeric() {
+  void providerIdsAllowDotSeparatedAlphanumericComponents() {
     assertDoesNotThrow(() -> WalProviderRegistry.validateProviderId("Provider123", "provider"));
+    assertDoesNotThrow(
+        () -> WalProviderRegistry.validateProviderId(DfsWalProvider.PROVIDER_ID, "provider"));
     assertThrows(IllegalArgumentException.class,
         () -> WalProviderRegistry.validateProviderId("provider-id", "provider"));
     assertThrows(IllegalArgumentException.class,
         () -> WalProviderRegistry.validateProviderId("provider_id", "provider"));
     assertThrows(IllegalArgumentException.class,
-        () -> WalProviderRegistry.validateProviderId("provider.id", "provider"));
+        () -> WalProviderRegistry.validateProviderId("provider..id", "provider"));
     assertThrows(IllegalArgumentException.class,
         () -> WalProviderRegistry.validateProviderId("-", "provider"));
   }

@@ -79,22 +79,17 @@ public class ResolvedSortedLog {
   }
 
   /**
-   * For a legacy path-based WAL, check that the corresponding sorted recovery directory exists and
-   * is finished.
-   */
-  public static ResolvedSortedLog resolve(LogEntry logEntry, VolumeManager fs) throws IOException {
-    return resolve(logEntry, fs, null);
-  }
-
-  /**
    * Resolves a WAL using the configured recovery directories for rendezvous-based placement.
    */
   public static ResolvedSortedLog resolve(LogEntry logEntry, VolumeManager fs,
       Collection<String> recoveryDirectories) throws IOException {
 
-    Path sortedLogPath = logEntry.isLegacyPathReference() ? RecoveryPath.getRecoveryPath(logEntry)
-        : RecoveryPath.getRecoveryPath(logEntry, recoveryDirectories);
+    return resolve(logEntry, RecoveryPath.getRecoveryPath(logEntry, recoveryDirectories), fs);
+  }
 
+  /** Read a sorted recovery directory whose path is already known. */
+  public static ResolvedSortedLog resolve(LogEntry logEntry, Path sortedLogPath, VolumeManager fs)
+      throws IOException {
     boolean foundFinish = false;
     // Path::getName compares the last component of each Path value. In this case, the last
     // component should

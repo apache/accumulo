@@ -39,6 +39,7 @@ import org.apache.accumulo.core.spi.crypto.GenericCryptoServiceFactory;
 import org.apache.accumulo.server.ServerContext;
 import org.apache.accumulo.server.fs.VolumeManager;
 import org.apache.accumulo.server.fs.VolumeManagerImpl;
+import org.apache.accumulo.server.log.DfsWalProvider;
 import org.apache.accumulo.tserver.TabletServer;
 import org.apache.accumulo.tserver.WithTestNames;
 import org.apache.hadoop.fs.Path;
@@ -118,7 +119,7 @@ public class TestUpgradePathForWALogs extends WithTestNames {
     assertThrows(IllegalArgumentException.class,
         () -> logProcessor.sort(context.getVolumeManager(), "/" + WALOG_FROM_15,
             new Path(testPath.toUri() + WALOG_FROM_15).toString(), testPath.toUri() + "manyMaps",
-            "dfs"));
+            DfsWalProvider.PROVIDER_ID));
   }
 
   @Test
@@ -134,7 +135,7 @@ public class TestUpgradePathForWALogs extends WithTestNames {
     LogSorter.LogProcessor logProcessor = logSorter.new LogProcessor();
 
     logProcessor.sort(context.getVolumeManager(), "/" + walogToTest,
-        new Path(testPath.toUri() + walogToTest).toString(), destPath, "dfs");
+        new Path(testPath.toUri() + walogToTest).toString(), destPath, DfsWalProvider.PROVIDER_ID);
 
     assertTrue(context.getVolumeManager().exists(getFinishedMarkerPath(destPath)));
   }
@@ -151,7 +152,7 @@ public class TestUpgradePathForWALogs extends WithTestNames {
     LogSorter logSorter = new LogSorter(server);
     LogSorter.LogProcessor logProcessor = logSorter.new LogProcessor();
     logProcessor.sort(context.getVolumeManager(), "/" + walogToTest,
-        new Path(testPath.toUri() + walogToTest).toString(), destPath, "dfs");
+        new Path(testPath.toUri() + walogToTest).toString(), destPath, DfsWalProvider.PROVIDER_ID);
 
     assertTrue(context.getVolumeManager().exists(getFinishedMarkerPath(destPath)));
   }

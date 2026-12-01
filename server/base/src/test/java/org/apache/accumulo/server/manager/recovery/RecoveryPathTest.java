@@ -20,7 +20,6 @@ package org.apache.accumulo.server.manager.recovery;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.util.HashSet;
 import java.util.List;
@@ -28,6 +27,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import org.apache.accumulo.core.tabletserver.log.LogEntry;
+import org.apache.accumulo.server.log.DfsWalProvider;
 import org.apache.hadoop.fs.Path;
 import org.junit.jupiter.api.Test;
 
@@ -36,27 +36,13 @@ class RecoveryPathTest {
   private static final String ID = "11111111-1111-1111-1111-111111111111";
 
   @Test
-  void mapsNewWalLayout() {
-    var log = LogEntry.fromPath("dfs", "hdfs://nn/accumulo/wal/" + ID);
-    assertEquals(new Path("hdfs://nn/accumulo/recovery/" + ID), RecoveryPath.getRecoveryPath(log));
-  }
-
-  @Test
-  void mapsLegacyWalLayout() {
-    var log = LogEntry.fromPath("dfs", "hdfs://nn/accumulo/wal/host+1234/" + ID);
-    assertEquals(new Path("hdfs://nn/accumulo/recovery/" + ID), RecoveryPath.getRecoveryPath(log));
-  }
-
-  @Test
-  void requiresUuidAsBasenameAndWalDirectory() {
-    var wrongWalDirectory = LogEntry.fromPath("dfs", "hdfs://nn/accumulo/other/" + ID);
-    assertThrows(IllegalArgumentException.class,
-        () -> RecoveryPath.getRecoveryPath(wrongWalDirectory));
-
-    var original = LogEntry.fromPath("dfs", "hdfs://nn/accumulo/wal/" + ID);
-    var wrongUuid = LogEntry.withSwitchedVolume(original,
-        new Path("hdfs://nn/accumulo/wal/22222222-2222-2222-2222-222222222222"));
-    assertThrows(IllegalArgumentException.class, () -> RecoveryPath.getRecoveryPath(wrongUuid));
+  void usesConfiguredRecoveryVolumeRegardlessOfWalLayout() {
+    var dirs = List.of("hdfs://nn2/accumulo/recovery");
+    for (String path : List.of("hdfs://nn1/accumulo/wal/" + ID,
+        "hdfs://nn1/accumulo/wal/host+1234/" + ID)) {
+      var log = LogEntry.fromPath(DfsWalProvider.PROVIDER_ID, path);
+      assertEquals(new Path(dirs.get(0), ID), RecoveryPath.getRecoveryPath(log, dirs));
+    }
   }
 
   @Test

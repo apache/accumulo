@@ -19,9 +19,9 @@
 package org.apache.accumulo.server.log;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.apache.accumulo.core.util.LazySingletons.GSON;
 
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -41,6 +41,8 @@ import org.apache.zookeeper.KeeperException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.google.gson.JsonParseException;
+
 /**
  * This class governs the space in Zookeeper that advertises the status of Write-Ahead Logs in use
  * by tablet servers.
@@ -53,8 +55,7 @@ import org.slf4j.LoggerFactory;
  * The state of the WALs is kept in Zookeeper under /accumulo/&lt;instanceid&gt;/wals. For each
  * server, there is a znode formatted like the TServerInstance.toString(): "host:port[sessionid]".
  * Under the server znode, is a node for each log, using the UUID for the log. In each of the WAL
- * znodes, is the current state of the log, provider ID, UUID, reference, and reference encoding
- * version. Older markers contain a provider ID and path-based reference.
+ * znodes, a JSON object stores the current state of the log, provider ID, UUID, and reference.
  *
  * <p>
  * The state [OPEN, CLOSED, UNREFERENCED] is what the tablet server believes to be the state of the
@@ -80,6 +81,9 @@ public class WalStateManager {
 
   public static final String ZWALS = "/wals";
 
+  private record Marker(WalState state, String providerId, String uuid, String reference) {
+  }
+
   public enum WalState {
     /* log is open, and may be written to */
     OPEN,
@@ -89,11 +93,10 @@ public class WalStateManager {
     UNREFERENCED
   }
 
-  public record WalStatePath(WalState state, String providerId, String reference, UUID uniqueId,
-      boolean legacyPathReference) {
+  public record WalStatePath(WalState state, String providerId, String reference, UUID uniqueId) {
     public WalStatePath(WalState state, String providerId, Path path) {
       this(state, providerId, path.toString(),
-          LogEntry.fromPath(providerId, path.toString()).getUniqueID(), true);
+          LogEntry.fromPath(providerId, path.toString()).getUniqueID());
     }
   }
 
@@ -143,11 +146,7 @@ public class WalStateManager {
 
   private void updateState(TServerInstance tsi, LogEntry entry, WalState state)
       throws WalMarkerException {
-    String encodedReference = Base64.getUrlEncoder().withoutPadding()
-        .encodeToString(entry.getReference().getBytes(UTF_8));
-    String referenceType = entry.isLegacyPathReference() ? "legacy" : "opaque";
-    byte[] data = ("v2," + state + "," + entry.getProviderId() + "," + entry.getUniqueID() + ","
-        + referenceType + "," + encodedReference).getBytes(UTF_8);
+    byte[] data = serialize(state, entry);
     try {
       NodeExistsPolicy policy = NodeExistsPolicy.OVERWRITE;
       if (state == WalState.OPEN) {
@@ -179,46 +178,27 @@ public class WalStateManager {
     updateState(tsi, entry, WalState.CLOSED);
   }
 
+  public static byte[] serialize(WalState state, LogEntry entry) {
+    return GSON.get().toJson(new Marker(state, entry.getProviderId(),
+        entry.getUniqueID().toString(), entry.getReference())).getBytes(UTF_8);
+  }
+
   public static WalStatePath parse(byte[] data) {
-    String serialized = new String(data, UTF_8);
-    if (serialized.startsWith("v2,")) {
-      String[] parts = serialized.split(",", -1);
-      if (parts.length != 6) {
-        throw new IllegalArgumentException("Malformed versioned WAL state: " + serialized);
-      }
-      UUID uuid = UUID.fromString(parts[3]);
-      if (!uuid.toString().equals(parts[3])) {
-        throw new IllegalArgumentException("Malformed WAL UUID in marker: " + parts[3]);
-      }
-      String reference;
-      try {
-        reference = new String(Base64.getUrlDecoder().decode(parts[5]), UTF_8);
-      } catch (IllegalArgumentException e) {
-        throw new IllegalArgumentException("Malformed WAL reference in marker", e);
-      }
-      boolean legacyPathReference;
-      if (parts[4].equals("legacy")) {
-        LogEntry legacy = LogEntry.fromPath(parts[2], reference);
-        if (!uuid.equals(legacy.getUniqueID())) {
-          throw new IllegalArgumentException("WAL UUID in marker does not match its reference");
-        }
-        legacyPathReference = true;
-      } else if (parts[4].equals("opaque")) {
-        LogEntry.fromReference(parts[2], reference, uuid);
-        legacyPathReference = false;
-      } else {
-        throw new IllegalArgumentException("Unknown WAL reference type in marker: " + parts[4]);
-      }
-      return new WalStatePath(WalState.valueOf(parts[1]), parts[2], reference, uuid,
-          legacyPathReference);
+    Marker marker;
+    try {
+      marker = GSON.get().fromJson(new String(data, UTF_8), Marker.class);
+    } catch (JsonParseException e) {
+      throw new IllegalArgumentException("Malformed WAL marker", e);
     }
-    String[] parts = serialized.split(",", 3);
-    if (parts.length != 3) {
-      throw new IllegalArgumentException("Malformed WAL state: " + serialized);
+    if (marker == null || marker.state() == null || marker.uuid() == null) {
+      throw new IllegalArgumentException("Missing or invalid fields in WAL marker");
     }
-    LogEntry legacy = LogEntry.fromPath(parts[1], parts[2]);
-    return new WalStatePath(WalState.valueOf(parts[0]), parts[1], parts[2], legacy.getUniqueID(),
-        true);
+    UUID uuid = UUID.fromString(marker.uuid());
+    if (!uuid.toString().equals(marker.uuid())) {
+      throw new IllegalArgumentException("Malformed WAL UUID in marker: " + marker.uuid());
+    }
+    LogEntry.fromReference(marker.providerId(), marker.reference(), uuid);
+    return new WalStatePath(marker.state(), marker.providerId(), marker.reference(), uuid);
   }
 
   public static WalStatePath parse(byte[] data, UUID expectedId) {
@@ -252,13 +232,8 @@ public class WalStateManager {
           UUID walId = UUID.fromString(child);
           WalStatePath parts = parse(zdata, walId);
           if (parts.state() != WalState.UNREFERENCED) {
-            if (parts.legacyPathReference()) {
-              result.add(
-                  LogEntry.fromPath(parts.providerId(), parts.reference(), tsi.getHostAndPort()));
-            } else {
-              result.add(LogEntry.fromReference(parts.providerId(), parts.reference(), walId,
-                  tsi.getHostAndPort()));
-            }
+            result.add(LogEntry.fromReference(parts.providerId(), parts.reference(), walId,
+                tsi.getHostAndPort()));
           }
         }
       }

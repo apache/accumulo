@@ -62,9 +62,10 @@ Closer implementations must support repeated calls and concurrent preparation of
 Provider options are site configuration; changes require restarting the affected server processes.
 
 Each implementation needs a public no-argument constructor and a stable `getId()` matching
-`[A-Za-z0-9]+`. The ID `dfs` is reserved for `DfsWalProvider` and legacy filesystem WALs. The
-[registry][registry] loads each configured class, passes its options to `init(InitParameters)` once per
-server process, rejects duplicate provider IDs, and selects the current class by class name. The
+`[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)*`. The ID `accumulo.dfs` is reserved for `DfsWalProvider`
+and legacy filesystem WALs. The [registry][registry] loads each configured class, passes its
+options to `init(InitParameters)` once per server process, rejects duplicate provider IDs, and
+selects the current class by class name. The
 [memoized registry][context] is accessed by the Manager, TabletServers, ScanServers, and GC. The
 [Manager][manager] also checks WAL IDs in tablet metadata and ZooKeeper markers against the
 configured IDs at startup.
@@ -75,20 +76,23 @@ them. Provider IDs and configuration must remain consistent across server proces
 
 ## Upgrade of existing WAL references
 
-The [11-to-12 upgrader][upgrader] assigns the built-in provider ID `dfs` to pre-SPI filesystem
+The [11-to-12 upgrader][upgrader] assigns the built-in provider ID `accumulo.dfs` to pre-SPI filesystem
 WALs without moving or rewriting the WAL files:
 
-- Legacy tablet log qualifiers `-/<reference>` become `dfs/@<host:port>/<reference>`: the upgrader
-  assigns the `dfs` provider ID and extracts the creator address from the legacy WAL path. It adds
-  the new qualifier and deletes the old one. This covers root tablet metadata stored in ZooKeeper,
-  metadata-tablet references, and user-tablet references. Already converted qualifiers are
-  validated and left alone.
-- Legacy ZooKeeper WAL marker data `<state>,<reference>` becomes `<state>,dfs,<reference>`.
-  Markers already containing a provider ID are retained. The upgrader checks marker format and
-  verifies that an updated marker was persisted.
-- Legacy recovery work `source|destination` becomes `sortId|dfs|source|destination`, using the
-  recovery node's UUID as `sortId`. Converted work is validated and retained on retries; the `locks`
-  node is skipped. Invalid provider IDs, blank paths, mismatched IDs, or failed writes stop the upgrade.  
+- Legacy tablet log qualifiers `-/<reference>` become JSON containing the provider ID,
+  WAL UUID, reference, and creator address extracted from the legacy WAL path.
+  The upgrader adds the new qualifier with an empty value and deletes the old qualifier. This
+  covers root tablet metadata stored in ZooKeeper, metadata-tablet references, and user-tablet
+  references. Already converted qualifiers are validated and left alone.
+- Legacy ZooKeeper WAL marker data `<state>,<reference>` becomes JSON containing the state,
+  provider ID, WAL UUID, and reference. The upgrader validates the UUID against
+  the znode name, retains already converted markers, and verifies that updates were persisted.
+- Legacy recovery work `source|destination` or `sortId|source|destination` is converted to the
+  `sortId|providerId|encodedSource|encodedDestination` format, using the recovery node's UUID as
+  `sortId`. Source and destination use URL-safe Base64 without padding. Converted work is
+  validated on retries; the `locks` node is skipped. The upgrader moves completed sorts to the
+  UUID-selected recovery directories and rewrites queued destinations to match. Unfinished sorts
+  can be rebuilt from their raw WALs.
 - The upgrader verifies that root, metadata-tablet, and user-tablet WAL qualifiers all use the new
   format. Malformed markers or leftover legacy qualifiers cause the upgrade to fail rather than
   silently treating them as another provider's logs.
@@ -96,8 +100,8 @@ WALs without moving or rewriting the WAL files:
 Configure `DfsWalProvider` in `instance.wal.providers` during the upgrade and retain it while old
 WAL references or markers exist, even if a different class is selected in `instance.wal.provider`
 for new writes. Otherwise the Manager's provider-reference check or subsequent recovery and GC
-cannot handle those existing `dfs` references. The upgrade changes **reference metadata**, not the
-raw WAL format or the sorted-log recovery process.
+cannot handle those existing `accumulo.dfs` references. The upgrade changes reference metadata and
+sorted-log locations, not the raw WAL format.
 
 The global `manager.wal.closer.implementation` property is removed in 4.0. Before upgrading,
 move custom site-file settings into the DFS provider's `logCloser` option and remove the old
@@ -137,16 +141,15 @@ WAL writes, and `LOG` does not invoke `Writer.sync()`. Closing a writer must be 
 The reference returned by `Writer.getReference()` is a provider-owned opaque string. It is
 persisted and must remain usable by that provider's `prepareForRecovery()`, `open()`, `exists()`, and
 `delete()` methods. It must contain the UUID passed to `create()`, but Accumulo does not parse it as
-a URI or filesystem path. The built-in `dfs` provider continues to use `<volume>/wal/<uuid>`; old
+a URI or filesystem path. The built-in `accumulo.dfs` provider uses `<volume>/wal/<uuid>`; old
 references may use `<volume>/wal/<host+port>/<uuid>`.
 
 Accumulo stores the UUID separately and chooses the sorted-recovery destination independently of
-the raw WAL reference. New recovery destinations are `<volume>/recovery/<uuid>`, where the recovery
+the raw WAL reference. Recovery destinations are `<volume>/recovery/<uuid>`, where the recovery
 volume is selected using rendezvous hashing over the UUID and configured recovery directories. This
-selection is deterministic across processes and distributes recovery logs across volumes. Legacy
-path-based WAL references retain their existing path conversion. Recovery output must remain
-accessible through `VolumeManager`; raw WAL storage does not need to use a Hadoop-compatible
-filesystem.
+selection is deterministic across processes and distributes recovery logs across volumes. Recovery
+output must remain accessible through `VolumeManager`; raw WAL storage does not need to use a
+Hadoop-compatible filesystem.
 
 ## Writing and tracking a WAL
 
@@ -179,14 +182,14 @@ unavailable pipeline.
 ## Recovery and garbage collection
 
 The [Manager's `RecoveryManager`][rm] obtains the provider ID, UUID, and opaque reference from the
-`LogEntry`. It derives the recovery destination using rendezvous hashing for new WALs (or the
-legacy path conversion for old WALs), then calls that provider's `prepareForRecovery(reference)`.
+`LogEntry`. It derives the recovery destination using rendezvous hashing, then calls that
+provider's `prepareForRecovery(reference)`.
 The Manager schedules requested retries and queues sorting only when preparation returns zero.
 `DfsWalProvider` delegates preparation to its configured log closer. The queued work contains the
 sort ID, provider ID, opaque source reference, and destination in a versioned, delimiter-safe
 encoding.
 
-[`LogSorter`][sorter] opens `dfs` raw WALs through `VolumeManager` and other raw WALs through the
+[`LogSorter`][sorter] opens `accumulo.dfs` raw WALs through `VolumeManager` and other raw WALs through the
 registered provider's `open(reference)`. It decrypts and decodes Accumulo's WAL records, sorts them
 into RFiles in the recovery directory via `VolumeManager`, and writes a finished marker. The sorted
 recovery files are **not** read through `WalProvider.open()`:
@@ -201,7 +204,7 @@ filesystem-based sorted-log recovery pipeline. HDFS itself is not a requirement 
 destination must nevertheless be accessible through `VolumeManager`; the raw WAL reference need not
 be a filesystem path.
 
-After WALs are no longer referenced, [`GarbageCollectWriteAheadLogs`][wal-gc] deletes raw `dfs`
+After WALs are no longer referenced, [`GarbageCollectWriteAheadLogs`][wal-gc] deletes raw `accumulo.dfs`
 logs through `VolumeManager` and other raw logs through their registered provider's
 `delete(reference)`. It removes sorted recovery directories through `VolumeManager` separately.
 The [system configuration check][c] uses the provider's `exists(reference)` when

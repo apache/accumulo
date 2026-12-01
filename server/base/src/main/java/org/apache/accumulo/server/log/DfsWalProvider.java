@@ -46,7 +46,7 @@ public class DfsWalProvider implements WalProvider {
   private static final Logger LOG = LoggerFactory.getLogger(DfsWalProvider.class);
 
   /** Stable provider ID used for WALs stored on HDFS. */
-  public static final String PROVIDER_ID = "dfs";
+  public static final String PROVIDER_ID = "accumulo.dfs";
 
   /** Provider option selecting a public no-argument {@link LogCloser} implementation. */
   public static final String LOG_CLOSER_OPTION = "logCloser";

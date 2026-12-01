@@ -20,16 +20,18 @@ package org.apache.accumulo.core.tabletserver.log;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.AbstractMap.SimpleImmutableEntry;
-import java.util.Base64;
 import java.util.UUID;
 import java.util.stream.Stream;
 
 import org.apache.accumulo.core.data.Key;
+import org.apache.accumulo.core.data.Mutation;
 import org.apache.accumulo.core.data.Value;
 import org.apache.accumulo.core.metadata.schema.MetadataSchema.TabletsSection.LogColumnFamily;
 import org.apache.hadoop.fs.Path;
@@ -37,6 +39,7 @@ import org.apache.hadoop.io.Text;
 import org.junit.jupiter.api.Test;
 
 import com.google.common.net.HostAndPort;
+import com.google.gson.JsonParser;
 
 public class LogEntryTest {
 
@@ -53,18 +56,37 @@ public class LogEntryTest {
   @Test
   public void testFromPath() {
     var logEntry = LogEntry.fromPath(PROVIDER_ID, validPath);
-    String encodedPath = Base64.getUrlEncoder().withoutPadding()
-        .encodeToString(validPath.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-    verifyLogEntry(logEntry, new Text(PROVIDER_ID + "/@" + validHost.replace('+', ':') + "/v2/"
-        + "legacy/" + validUUID + "/" + encodedPath));
+    verifyLogEntry(logEntry);
+    String qualifier = logEntry.getColumnQualifier().toString();
+    assertFalse(JsonParser.parseString(qualifier).getAsJsonObject().has("version"));
+    assertEquals(logEntry, readQualifier(qualifier));
   }
 
   @Test
-  public void testFromMetadata() {
-    var columnQualifier = PROVIDER_ID + "/@" + validHost.replace('+', ':') + "/" + validPath;
-    var logEntry = LogEntry.fromMetaWalEntry(
-        new SimpleImmutableEntry<>(new Key("1<", LogColumnFamily.STR_NAME, columnQualifier), null));
-    verifyLogEntry(logEntry, new Text(columnQualifier));
+  public void testFromMetadataPreservesQualifierForDeletes() {
+    String qualifier = legacyQualifier(validPath);
+    var logEntry = readQualifier(qualifier);
+    verifyLogEntry(logEntry);
+    assertEquals(new Text(qualifier), logEntry.getColumnQualifier());
+    var mutation = new Mutation("1<");
+    logEntry.deleteFromMutation(mutation);
+    var delete = mutation.getUpdates().get(0);
+    assertTrue(delete.isDeleted());
+    assertEquals(new Text(qualifier), new Text(delete.getColumnQualifier()));
+  }
+
+  @Test
+  public void testSwitchedVolumeWritesNewQualifierWithEmptyValue() {
+    var original = readQualifier(legacyQualifier(validPath));
+    Path newPath = new Path("hdfs://nn/accumulo/wal/" + validHost + "/" + validUUID);
+    var switched = LogEntry.withSwitchedVolume(original, newPath);
+    assertNotEquals(original.getColumnQualifier(), switched.getColumnQualifier());
+    var mutation = new Mutation("1<");
+    switched.addToMutation(mutation);
+    var update = mutation.getUpdates().get(0);
+    assertEquals(0, update.getValue().length);
+    assertEquals(switched.getColumnQualifier(), new Text(update.getColumnQualifier()));
+    assertEquals(newPath, readQualifier(switched.getColumnQualifier().toString()).getPath());
   }
 
   @Test
@@ -82,7 +104,7 @@ public class LogEntryTest {
 
   @Test
   public void testOpaqueReferenceRoundTrip() {
-    String reference = "memory://wal/log?uuid=" + validUUID + "&part=a/b,c|d";
+    String reference = "memory://wal/log?uuid=" + validUUID + "&part=a/b,c|d\"\\\n☃";
     LogEntry entry = LogEntry.fromReference(PROVIDER_ID, reference, validUUID,
         HostAndPort.fromString("localhost:9997"));
     var restored = LogEntry.fromMetaWalEntry(new SimpleImmutableEntry<>(
@@ -110,10 +132,12 @@ public class LogEntryTest {
   }
 
   @Test
-  public void testProviderIdMustBeAlphanumeric() {
+  public void testProviderIdAllowsDotSeparatedAlphanumericComponents() {
     assertThrows(IllegalArgumentException.class, () -> LogEntry.fromPath("provider-id", validPath));
     assertThrows(IllegalArgumentException.class, () -> LogEntry.fromPath("provider_id", validPath));
-    assertThrows(IllegalArgumentException.class, () -> LogEntry.fromPath("provider.id", validPath));
+    assertThrows(IllegalArgumentException.class,
+        () -> LogEntry.fromPath("provider..id", validPath));
+    assertDoesNotThrow(() -> LogEntry.fromPath("provider.id", validPath));
   }
 
   @Test
@@ -139,11 +163,10 @@ public class LogEntryTest {
   }
 
   // helper for testing build from constructor or from metadata
-  private void verifyLogEntry(LogEntry logEntry, Text expectedColumnQualifier) {
+  private void verifyLogEntry(LogEntry logEntry) {
     assertEquals(validPath, logEntry.toString());
     assertEquals(validPath, logEntry.getPath().toString());
     assertEquals(HostAndPort.fromString(validHost.replace('+', ':')), logEntry.getTServerAddress());
-    assertEquals(expectedColumnQualifier, logEntry.getColumnQualifier());
     assertEquals(validUUID, logEntry.getUniqueID());
   }
 
@@ -183,11 +206,29 @@ public class LogEntryTest {
   }
 
   @Test
-  public void testRelativeMetadataPathIsInvalid() {
-    var qualifier = "prefix/@" + validHost.replace('+', ':') + "/relative/" + validUUID;
-    var entry = new SimpleImmutableEntry<Key,Value>(
-        new Key("1<", LogColumnFamily.STR_NAME, qualifier), null);
-    assertThrows(IllegalArgumentException.class, () -> LogEntry.fromMetaWalEntry(entry));
+  public void testRelativeMetadataReferenceIsOpaque() {
+    String qualifier = legacyQualifier("relative/" + validUUID);
+    assertEquals("relative/" + validUUID, readQualifier(qualifier).getReference());
+  }
+
+  @Test
+  public void testMalformedMetadata() {
+    for (String qualifier : new String[] {"{", "null", "{}",
+        legacyQualifier(validPath.replace(validUUID.toString(), UUID.randomUUID().toString()))}) {
+      assertThrows(IllegalArgumentException.class, () -> readQualifier(qualifier));
+    }
+  }
+
+  private String legacyQualifier(String reference) {
+    return """
+        {"providerId": "%s", "tserverAddress": "%s",
+         "uuid": "%s", "reference": "%s"}
+        """.formatted(PROVIDER_ID, validHost.replace('+', ':'), validUUID, reference);
+  }
+
+  private static LogEntry readQualifier(String qualifier) {
+    return LogEntry.fromMetaWalEntry(new SimpleImmutableEntry<>(
+        new Key("1<", LogColumnFamily.STR_NAME, qualifier), new Value()));
   }
 
   @Test

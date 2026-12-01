@@ -35,7 +35,7 @@ import org.apache.accumulo.core.spi.common.ServiceEnvironment;
  * original write order. Configured implementations must have a public no-argument constructor.
  *
  * <p>
- * A provider ID is persisted with every log reference. It must match {@code [A-Za-z0-9]+} and
+ * A provider ID is persisted with every log reference. It must match {@link #PROVIDER_ID_REGEX} and
  * remain stable for as long as any log created by the provider can be referenced. Every provider
  * that may be needed by existing tablet metadata or WAL markers must be configured as available.
  *
@@ -150,7 +150,7 @@ public interface WalProvider {
   }
 
   /** Regular expression for valid provider IDs. */
-  String PROVIDER_ID_REGEX = "[A-Za-z0-9]+";
+  String PROVIDER_ID_REGEX = "[A-Za-z0-9]+(?:\\.[A-Za-z0-9]+)*";
 
   /**
    * Returns a Metrics object

@@ -25,17 +25,21 @@ import static org.easymock.EasyMock.expectLastCall;
 import static org.easymock.EasyMock.replay;
 import static org.easymock.EasyMock.verify;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
+import java.util.UUID;
 
 import org.apache.accumulo.core.fate.zookeeper.ZooReaderWriter;
 import org.apache.accumulo.core.metadata.TServerInstance;
 import org.apache.accumulo.core.tabletserver.log.LogEntry;
 import org.apache.accumulo.core.zookeeper.ZooSession;
 import org.apache.accumulo.server.ServerContext;
+import org.apache.accumulo.server.log.WalStateManager.WalState;
 import org.junit.jupiter.api.Test;
+
+import com.google.gson.JsonParser;
 
 class WalStateManagerTest {
 
@@ -43,28 +47,18 @@ class WalStateManagerTest {
   void parseDefaultProviderWalState() {
     String id = "11111111-1111-1111-1111-111111111111";
     String reference = "hdfs://nn/accumulo/wal/host+1234/" + id;
-    var parsed = WalStateManager
-        .parse(("CLOSED," + DfsWalProvider.PROVIDER_ID + "," + reference).getBytes(UTF_8));
-    assertEquals(WalStateManager.WalState.CLOSED, parsed.state());
+    var parsed = WalStateManager.parse(WalStateManager.serialize(WalState.CLOSED,
+        LogEntry.fromPath(DfsWalProvider.PROVIDER_ID, reference)), UUID.fromString(id));
+    assertEquals(WalState.CLOSED, parsed.state());
     assertEquals(DfsWalProvider.PROVIDER_ID, parsed.providerId());
     assertEquals(reference, parsed.reference());
-    assertEquals("11111111-1111-1111-1111-111111111111", parsed.uniqueId().toString());
+    assertEquals(id, parsed.uniqueId().toString());
   }
 
   @Test
   void rejectLegacyWalState() {
     assertThrows(IllegalArgumentException.class,
         () -> WalStateManager.parse("CLOSED,hdfs://nn/accumulo/wal/host+1234/id".getBytes(UTF_8)));
-  }
-
-  @Test
-  void parseProviderWalState() {
-    String id = "11111111-1111-1111-1111-111111111111";
-    String reference = "hdfs://nn/accumulo/wal/host+1234/" + id;
-    var parsed = WalStateManager.parse(("UNREFERENCED,example," + reference).getBytes(UTF_8));
-    assertEquals(WalStateManager.WalState.UNREFERENCED, parsed.state());
-    assertEquals("example", parsed.providerId());
-    assertEquals(reference, parsed.reference());
   }
 
   @Test
@@ -82,8 +76,8 @@ class WalStateManagerTest {
     zoo.sync(serverPath);
     expectLastCall();
     expect(zoo.getChildren(serverPath)).andReturn(List.of("11111111-1111-1111-1111-111111111111"));
-    expect(zoo.getData(serverPath + "/11111111-1111-1111-1111-111111111111"))
-        .andReturn(("CLOSED,custom," + reference).getBytes(UTF_8));
+    expect(zoo.getData(serverPath + "/11111111-1111-1111-1111-111111111111")).andReturn(
+        WalStateManager.serialize(WalState.CLOSED, LogEntry.fromPath("custom", reference)));
 
     replay(context, session, zoo);
     WalStateManager manager = new WalStateManager(context);
@@ -94,29 +88,30 @@ class WalStateManagerTest {
   }
 
   @Test
-  void parseVersionedWalStateWithOpaqueReference() {
-    String id = "11111111-1111-1111-1111-111111111111";
-    String reference = "custom://wal/log?id=" + id + "&part=one,two";
-    String encoded =
-        java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(reference.getBytes(UTF_8));
-    var parsed =
-        WalStateManager.parse(("v2,CLOSED,custom," + id + ",opaque," + encoded).getBytes(UTF_8));
-    assertEquals(WalStateManager.WalState.CLOSED, parsed.state());
-    assertEquals("custom", parsed.providerId());
+  void parseWalStateWithOpaqueReference() {
+    UUID id = UUID.randomUUID();
+    String reference = "custom://wal/log?id=" + id + "&part=a/b,c|d\"\\\n☃";
+    byte[] data = WalStateManager.serialize(WalState.UNREFERENCED,
+        LogEntry.fromReference("example.custom", reference, id));
+    assertFalse(JsonParser.parseString(new String(data, UTF_8)).getAsJsonObject().has("version"));
+    var parsed = WalStateManager.parse(data, id);
+    assertEquals(WalState.UNREFERENCED, parsed.state());
+    assertEquals("example.custom", parsed.providerId());
     assertEquals(reference, parsed.reference());
-    assertEquals(id, parsed.uniqueId().toString());
+    assertEquals(id, parsed.uniqueId());
+    assertThrows(IllegalArgumentException.class,
+        () -> WalStateManager.parse(data, UUID.randomUUID()));
   }
 
   @Test
-  void parseVersionedWalStateWithLegacyPathReference() {
-    String id = "11111111-1111-1111-1111-111111111111";
-    String reference = "hdfs://nn/accumulo/wal/host+1234/" + id;
-    String encoded =
-        java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(reference.getBytes(UTF_8));
-    var parsed =
-        WalStateManager.parse(("v2,CLOSED,dfs," + id + ",legacy," + encoded).getBytes(UTF_8));
-    assertEquals(reference, parsed.reference());
-    assertEquals(id, parsed.uniqueId().toString());
-    assertTrue(parsed.legacyPathReference());
+  void rejectMalformedMarkers() {
+    UUID id = UUID.randomUUID();
+    String json = new String(WalStateManager.serialize(WalState.CLOSED,
+        LogEntry.fromPath(DfsWalProvider.PROVIDER_ID, "hdfs://nn/wal/host+1234/" + id)), UTF_8);
+    for (String invalid : List.of("{", "null", "{}", json.replace("CLOSED", "UNKNOWN"),
+        json.replace("\"uuid\":\"" + id, "\"uuid\":\"" + UUID.randomUUID()))) {
+      assertThrows(IllegalArgumentException.class,
+          () -> WalStateManager.parse(invalid.getBytes(UTF_8)));
+    }
   }
 }

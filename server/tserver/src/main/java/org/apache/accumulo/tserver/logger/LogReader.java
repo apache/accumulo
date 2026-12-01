@@ -178,7 +178,7 @@ public class LogReader extends ServerKeywordExecutable<ReaderOpts> {
           // read the log entries in a sorted RFile. This has to be a directory that contains the
           // finished file.
           var rsl = ResolvedSortedLog
-              .resolve(LogEntry.fromPath(DfsWalProvider.PROVIDER_ID, path.toString()), fs);
+              .resolve(LogEntry.fromPath(DfsWalProvider.PROVIDER_ID, path.toString()), path, fs);
           try (var rli = new RecoveryLogsIterator(context, Collections.singletonList(rsl), null,
               null, false)) {
             while (rli.hasNext()) {

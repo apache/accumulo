@@ -28,8 +28,8 @@ import java.util.UUID;
 import org.apache.accumulo.core.spi.wal.WalProvider;
 
 /**
- * The information needed to sort a write-ahead log, and its versioned representation in the
- * recovery work queue.
+ * The information needed to sort a write-ahead log, and its representation in the recovery work
+ * queue. The source and destination are encoded so that they can contain the field delimiter.
  */
 public record LogSortInformation(UUID sortId, String providerId, String source,
     String destination) {
@@ -47,27 +47,17 @@ public record LogSortInformation(UUID sortId, String providerId, String source,
 
   /** Serialize this work item for storage in ZooKeeper. */
   public String serialize() {
-    return "v2|" + sortId + "|" + providerId + "|" + encode(source) + "|" + encode(destination);
+    return sortId + "|" + providerId + "|" + encode(source) + "|" + encode(destination);
   }
 
   /** Parse a serialized recovery work item. */
   public static LogSortInformation deserialize(String serialized) {
     requireNonNull(serialized, "serialized sort information is null");
-    if (serialized.startsWith("v2|")) {
-      String[] parts = serialized.split("\\|", -1);
-      if (parts.length != 5) {
-        throw new IllegalArgumentException(
-            "serialized sort information is not in the expected v2 format");
-      }
-      return new LogSortInformation(UUID.fromString(parts[1]), parts[2], decode(parts[3]),
-          decode(parts[4]));
-    }
     String[] parts = serialized.split("\\|", -1);
-    if (parts.length != 4) {
-      throw new IllegalArgumentException("serialized sort information " + serialized
-          + " is not in the expected 4-part format sortId|providerId|source|dest");
-    }
-    return new LogSortInformation(UUID.fromString(parts[0]), parts[1], parts[2], parts[3]);
+    checkArgument(parts.length == 4,
+        "Expected recovery work format sortId|providerId|encodedSource|encodedDestination");
+    return new LogSortInformation(UUID.fromString(parts[0]), parts[1], decode(parts[2]),
+        decode(parts[3]));
   }
 
   private static String encode(String value) {
