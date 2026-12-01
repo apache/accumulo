@@ -310,7 +310,7 @@ public class UserFateStore<T> extends AbstractFateStore<T> {
         } else if (TxAdminColumnFamily.FATE_OP_COLUMN.hasColumns(entry.getKey())) {
           op = (Fate.FateOperation) deserializeTxInfo(TxInfo.FATE_OP, val.get());
         } else if (RepoColumnFamily.NAME.equals(colf)) {
-          if (top != null) {
+          if (top == null) {
             top = (Repo<T>) deserialize(entry.getValue().get());
           }
         } else if (TxColumnFamily.CREATE_TIME_COLUMN.hasColumns(entry.getKey())) {
