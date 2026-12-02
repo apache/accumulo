@@ -19,8 +19,11 @@
 package org.apache.accumulo.core.logging;
 
 import java.util.Iterator;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.apache.hadoop.fs.FileSystem;
 import org.apache.hadoop.fs.StorageStatistics;
@@ -31,6 +34,8 @@ import org.slf4j.LoggerFactory;
 public class FileOperationsLogger {
 
   private static final Logger LOG = LoggerFactory.getLogger(Logging.PREFIX + "file_ops");
+
+  private static final AtomicBoolean TASK_SUBMITTED = new AtomicBoolean(false);
 
   public static boolean isEnabled() {
     return LOG.isTraceEnabled();
@@ -51,10 +56,12 @@ public class FileOperationsLogger {
   }
 
   public static synchronized void startLoggingFileSystemMetrics(ScheduledExecutorService ex) {
-    @SuppressWarnings("unused")
-    var unused = ex.scheduleAtFixedRate(() -> {
-      logFilesystemMetrics();
-    }, 5, 5, TimeUnit.SECONDS);
+    if (TASK_SUBMITTED.compareAndSet(false, true)) {
+      @SuppressWarnings("unused")
+      var unused = ex.scheduleWithFixedDelay(() -> {
+        logFilesystemMetrics();
+      }, 5, 5, TimeUnit.SECONDS);
+    }
   }
 
   private static void logFilesystemMetrics() {
@@ -63,10 +70,17 @@ public class FileOperationsLogger {
     }
     StorageStatistics stats = FileSystem.getGlobalStorageStatistics().get("DFSOpsCountStatistics");
     if (stats != null) {
+      Map<String,Long> dfsStats = new TreeMap<>();
       Iterator<LongStatistic> ops = stats.getLongStatistics();
       while (ops.hasNext()) {
         LongStatistic op = ops.next();
-        LOG.trace("Global DFS Metric {} has value {}", op.getName(), op.getValue());
+        Long value = op.getValue();
+        if (value > 0) {
+          dfsStats.put(op.getName(), value);
+        }
+      }
+      if (!dfsStats.isEmpty()) {
+        LOG.trace("Global DFS Metrics: {}", dfsStats);
       }
     }
   }
