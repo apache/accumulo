@@ -522,7 +522,7 @@ public class ServerContext extends ClientContext {
   private ConditionalWriter createSharedConditionalWriter(DataLevel level) {
     try {
       int maxThreads =
-          getConfiguration().getCount(Property.GENERAL_AMPLE_CONDITIONAL_WRITER_THREADS_MAX);
+          getConfiguration().getThreadCount(Property.GENERAL_AMPLE_CONDITIONAL_WRITER_THREADS_MAX);
       var config = new ConditionalWriterConfig().setMaxWriteThreads(maxThreads);
       String tableName = level.metaTable();
       log.info("Creating shared ConditionalWriter for DataLevel {} with max threads: {}", level,

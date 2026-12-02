@@ -286,7 +286,7 @@ public enum Property {
           + "Only useful for benchmarking thrift servers.",
       "1.7.0"),
   GENERAL_RPC_SERVER_SELECTOR_THREADS("general.rpc.server.threaded.selector.threads", "2",
-      PropertyType.COUNT,
+      PropertyType.THREAD_COUNT,
       "The number of selector threads to use for the TThreadedSelectorServer. "
           + " If the value ends with C, then it will be multiplied by the number of cores on the system.",
       "2.1.7"),
@@ -432,12 +432,12 @@ public enum Property {
       "Time to wait between scanning tablet states to identify tablets that need to be assigned, un-assigned, migrated, etc.",
       "2.1.2"),
   MANAGER_TABLET_GROUP_WATCHER_SCAN_THREADS("manager.tablet.watcher.scan.threads.max", "8",
-      PropertyType.COUNT,
+      PropertyType.THREAD_COUNT,
       "Maximum number of threads the TabletGroupWatcher will use in its BatchScanner to"
           + " look for tablets that need maintenance.",
       "2.1.4"),
   MANAGER_TABLET_REFRESH_MINTHREADS("manager.tablet.refresh.threads.minimum", "10",
-      PropertyType.COUNT,
+      PropertyType.THREAD_COUNT,
       """
           The Manager will notify TabletServers that a Tablet needs to be refreshed after certain operations \
           are performed (e.g. Bulk Import). This property specifies the number of core threads in a \
@@ -445,7 +445,7 @@ public enum Property {
           """,
       "4.0.0"),
   MANAGER_TABLET_REFRESH_MAXTHREADS("manager.tablet.refresh.threads.maximum", "10",
-      PropertyType.COUNT,
+      PropertyType.THREAD_COUNT,
       """
           The Manager will notify TabletServers that a Tablet needs to be refreshed after certain operations \
           are performed (e.g. Bulk Import). This property specifies the maximum number of threads in a \
@@ -459,7 +459,7 @@ public enum Property {
       "4.0.0"),
   MANAGER_BULK_TIMEOUT("manager.bulk.timeout", "5m", PropertyType.TIMEDURATION,
       "The time to wait for a tablet server to process a bulk import request.", "1.4.3"),
-  MANAGER_RENAME_THREADS("manager.rename.threadpool.size", "20", PropertyType.COUNT,
+  MANAGER_RENAME_THREADS("manager.rename.threadpool.size", "20", PropertyType.THREAD_COUNT,
       "The number of threads to use when renaming user files during table import or bulk ingest.",
       "2.1.0"),
   MANAGER_MINTHREADS("manager.server.threads.minimum", "20", PropertyType.COUNT,
@@ -483,7 +483,7 @@ public enum Property {
       "org.apache.accumulo.server.manager.recovery.HadoopLogCloser", PropertyType.CLASSNAME,
       "A class that implements a mechanism to steal write access to a write-ahead log.", "2.1.0"),
   MANAGER_FATE_CONDITIONAL_WRITER_THREADS_MAX("manager.fate.conditional.writer.threads.max", "3",
-      PropertyType.COUNT,
+      PropertyType.THREAD_COUNT,
       "Maximum number of threads to use for writing data to tablet servers of the FATE system table.",
       "4.0.0"),
   MANAGER_FATE_METRICS_MIN_UPDATE_INTERVAL("manager.fate.metrics.min.update.interval", "60s",
@@ -540,7 +540,7 @@ public enum Property {
           """.formatted(MANAGER_FATE_USER_CONFIG.getKey(), MANAGER_FATE_META_CONFIG.getKey()),
       "4.0.0"),
   MANAGER_STATUS_THREAD_POOL_SIZE("manager.status.threadpool.size", "0", PropertyType.COUNT,
-      "The number of threads to use when fetching the tablet server status for balancing.  Zero "
+      "The number of threads to use when fetching the tablet server status for balancing. Zero "
           + "indicates an unlimited number of threads will be used.",
       "1.8.0"),
   MANAGER_METADATA_SUSPENDABLE("manager.metadata.suspendable", "false", PropertyType.BOOLEAN,
@@ -638,16 +638,17 @@ public enum Property {
       `sserver.scan.executors.<name>.prioritizer.opts.<key>=<value>`.
       """, "2.1.0"),
   SSERV_SCAN_EXECUTORS_DEFAULT_THREADS("sserver.scan.executors.default.threads", "16",
-      PropertyType.COUNT, "The number of threads for the scan executor that tables use by default.",
-      "2.1.0"),
+      PropertyType.THREAD_COUNT,
+      "The number of threads for the scan executor that tables use by default.", "2.1.0"),
   SSERV_SCAN_EXECUTORS_DEFAULT_PRIORITIZER("sserver.scan.executors.default.prioritizer", "",
       PropertyType.STRING, """
           Prioritizer for the default scan executor.  Defaults to none which \
           results in FIFO priority.  Set to a class that implements \
           %s + " to configure one.
           """.formatted(ScanPrioritizer.class.getName()), "2.1.0"),
-  SSERV_SCAN_EXECUTORS_META_THREADS("sserver.scan.executors.meta.threads", "8", PropertyType.COUNT,
-      "The number of threads for the metadata table scan executor.", "2.1.0"),
+  SSERV_SCAN_EXECUTORS_META_THREADS("sserver.scan.executors.meta.threads", "8",
+      PropertyType.THREAD_COUNT, "The number of threads for the metadata table scan executor.",
+      "2.1.0"),
   SSERV_SCAN_REFERENCE_EXPIRATION_TIME("sserver.scan.reference.expiration", "5m",
       PropertyType.TIMEDURATION,
       "The amount of time a scan reference is unused before its deleted from metadata table.",
@@ -670,7 +671,7 @@ public enum Property {
       "2.1.5"),
   SSERV_THREADCHECK("sserver.server.threadcheck.time", "1s", PropertyType.TIMEDURATION,
       "The time between adjustments of the thrift server thread pool.", "2.1.0"),
-  SSERV_WAL_SORT_MAX_CONCURRENT("sserver.wal.sort.concurrent.max", "2", PropertyType.COUNT,
+  SSERV_WAL_SORT_MAX_CONCURRENT("sserver.wal.sort.concurrent.max", "2", PropertyType.THREAD_COUNT,
       "The maximum number of threads to use to sort logs during recovery.", "4.0.0"),
   // properties that are specific to tablet server behavior
   TSERV_PREFIX("tserver.", null, PropertyType.PREFIX,
@@ -756,16 +757,17 @@ public enum Property {
       `tserver.scan.executors.<name>.prioritizer.opts.<key>=<value>`.
       """, "2.0.0"),
   TSERV_SCAN_EXECUTORS_DEFAULT_THREADS("tserver.scan.executors.default.threads", "16",
-      PropertyType.COUNT, "The number of threads for the scan executor that tables use by default.",
-      "2.0.0"),
+      PropertyType.THREAD_COUNT,
+      "The number of threads for the scan executor that tables use by default.", "2.0.0"),
   TSERV_SCAN_EXECUTORS_DEFAULT_PRIORITIZER("tserver.scan.executors.default.prioritizer", "",
       PropertyType.STRING, """
           Prioritizer for the default scan executor.  Defaults to none which \
           results in FIFO priority.  Set to a class that implements \
           %s to configure one.
           """.formatted(ScanPrioritizer.class.getName()), "2.0.0"),
-  TSERV_SCAN_EXECUTORS_META_THREADS("tserver.scan.executors.meta.threads", "8", PropertyType.COUNT,
-      "The number of threads for the metadata table scan executor.", "2.0.0"),
+  TSERV_SCAN_EXECUTORS_META_THREADS("tserver.scan.executors.meta.threads", "8",
+      PropertyType.THREAD_COUNT, "The number of threads for the metadata table scan executor.",
+      "2.0.0"),
   TSERV_SCAN_RESULTS_MAX_TIMEOUT("tserver.scan.results.max.timeout", "1s",
       PropertyType.TIMEDURATION,
       "Max time for the thrift client handler to wait for scan results before timing out.",
@@ -774,7 +776,8 @@ public enum Property {
       "The maximum number of concurrent tablet migrations for a tablet server.", "1.3.5"),
   TSERV_MINC_MAXCONCURRENT("tserver.compaction.minor.concurrent.max", "4", PropertyType.COUNT,
       "The maximum number of concurrent minor compactions for a tablet server.", "1.3.5"),
-  TSERV_BLOOM_LOAD_MAXCONCURRENT("tserver.bloom.load.concurrent.max", "4", PropertyType.COUNT,
+  TSERV_BLOOM_LOAD_MAXCONCURRENT("tserver.bloom.load.concurrent.max", "4",
+      PropertyType.THREAD_COUNT,
       "The number of concurrent threads that will load bloom filters in the background. "
           + "Setting this to zero will make bloom filters load in the foreground.",
       "1.3.5"),
@@ -814,7 +817,7 @@ public enum Property {
       "The replication to use when writing the Write-Ahead log to HDFS. If"
           + " zero, it will use the HDFS default replication setting.",
       "1.5.0"),
-  TSERV_WAL_SORT_MAX_CONCURRENT("tserver.wal.sort.concurrent.max", "2", PropertyType.COUNT,
+  TSERV_WAL_SORT_MAX_CONCURRENT("tserver.wal.sort.concurrent.max", "2", PropertyType.THREAD_COUNT,
       "The maximum number of threads to use to sort logs during recovery.", "2.1.0"),
   @Deprecated(since = "4.0.0")
   @ReplacedBy(property = GENERAL_SERVER_WAL_SORT_BUFFER_SIZE)
@@ -1426,7 +1429,7 @@ public enum Property {
       "compaction.coordinator.compactor.dead.check.interval", "5m", PropertyType.TIMEDURATION,
       "The interval at which to check for dead compactors.", "2.1.0"),
   COMPACTION_COORDINATOR_COMPACTOR_WAKEUP_THREADS("compaction.coordinator.compactor.wakeup.threads",
-      "0", PropertyType.COUNT,
+      "0", PropertyType.THREAD_COUNT,
       "The number of threads the Coordinator should use to wake Compactors that are in a wait state. A value of zero"
           + " disables Compactor wake up. Enabling this feature will cause Compactors in a long wait state (see"
           + " COMPACTOR_MAX_JOB_WAIT_TIME) to check in with the Coordinator for work.",
@@ -1442,7 +1445,7 @@ public enum Property {
           + "maximum time between checks to see if assignments need to be adjusted.",
       "4.0.0"),
   GENERAL_AMPLE_CONDITIONAL_WRITER_THREADS_MAX("general.ample.conditional.writer.threads.max", "8",
-      PropertyType.COUNT,
+      PropertyType.THREAD_COUNT,
       "The maximum number of threads for the shared ConditionalWriter used by Ample.", "4.0.0");
 
   private final String key;

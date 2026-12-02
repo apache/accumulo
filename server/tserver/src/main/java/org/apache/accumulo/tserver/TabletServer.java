@@ -578,7 +578,7 @@ public class TabletServer extends AbstractServer implements TabletHostingServer 
     }
 
     int threadPoolSize =
-        getContext().getConfiguration().getCount(Property.TSERV_WAL_SORT_MAX_CONCURRENT);
+        getContext().getConfiguration().getThreadCount(Property.TSERV_WAL_SORT_MAX_CONCURRENT);
     if (threadPoolSize > 0) {
       try {
         // Attempt to process all existing log sorting work and start a background
