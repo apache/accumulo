@@ -310,7 +310,7 @@ public enum Property {
           + "always traced, regardless of this value. (Note: no tracing will occur if "
           + "OpenTelemetry is not first configured for the JVM).",
       "2.1.0"),
-  GENERAL_THREADPOOL_SIZE("general.server.threadpool.size", "3", PropertyType.COUNT,
+  GENERAL_THREADPOOL_SIZE("general.server.threadpool.size", "3", PropertyType.THREAD_COUNT,
       "The number of threads to use for server-internal scheduled tasks.", "2.1.0"),
   // If you update the default type, be sure to update the default used for initialization failures
   // in VolumeManagerImpl
@@ -462,7 +462,7 @@ public enum Property {
   MANAGER_RENAME_THREADS("manager.rename.threadpool.size", "20", PropertyType.THREAD_COUNT,
       "The number of threads to use when renaming user files during table import or bulk ingest.",
       "2.1.0"),
-  MANAGER_MINTHREADS("manager.server.threads.minimum", "20", PropertyType.COUNT,
+  MANAGER_MINTHREADS("manager.server.threads.minimum", "20", PropertyType.THREAD_COUNT,
       "The minimum number of threads to use to handle incoming requests.", "1.4.0"),
   MANAGER_MINTHREADS_TIMEOUT("manager.server.threads.timeout", "0s", PropertyType.TIMEDURATION,
       "The time after which incoming request threads terminate with no work available.  Zero (0) will keep the threads alive indefinitely.",
@@ -539,7 +539,7 @@ public enum Property {
           maximum value of 60m.
           """.formatted(MANAGER_FATE_USER_CONFIG.getKey(), MANAGER_FATE_META_CONFIG.getKey()),
       "4.0.0"),
-  MANAGER_STATUS_THREAD_POOL_SIZE("manager.status.threadpool.size", "0", PropertyType.COUNT,
+  MANAGER_STATUS_THREAD_POOL_SIZE("manager.status.threadpool.size", "0", PropertyType.THREAD_COUNT,
       "The number of threads to use when fetching the tablet server status for balancing. Zero "
           + "indicates an unlimited number of threads will be used.",
       "1.8.0"),
@@ -622,7 +622,7 @@ public enum Property {
           """, "2.1.3"),
   SSERV_CLIENTPORT("sserver.port.client", "9700-9799", PropertyType.PORT,
       "The port used for handling client connections on the tablet servers.", "2.1.0"),
-  SSERV_MINTHREADS("sserver.server.threads.minimum", "20", PropertyType.COUNT,
+  SSERV_MINTHREADS("sserver.server.threads.minimum", "20", PropertyType.THREAD_COUNT,
       "The minimum number of threads to use to handle incoming requests.", "2.1.0"),
   SSERV_MINTHREADS_TIMEOUT("sserver.server.threads.timeout", "0s", PropertyType.TIMEDURATION,
       "The time after which incoming request threads terminate with no work available.  Zero (0) will keep the threads alive indefinitely.",
@@ -788,7 +788,7 @@ public enum Property {
       minor compacted file because it may have been modified by iterators. The \
       file dumped to the local dir is an exact copy of what was in memory.
       """, "1.3.5"),
-  TSERV_MINTHREADS("tserver.server.threads.minimum", "20", PropertyType.COUNT,
+  TSERV_MINTHREADS("tserver.server.threads.minimum", "20", PropertyType.THREAD_COUNT,
       "The minimum number of threads to use to handle incoming requests.", "1.4.0"),
   TSERV_MINTHREADS_TIMEOUT("tserver.server.threads.timeout", "0s", PropertyType.TIMEDURATION,
       "The time after which incoming request threads terminate with no work available.  Zero (0) will keep the threads alive indefinitely.",
@@ -838,7 +838,8 @@ public enum Property {
           + " warning along with the current stack trace. Meant to help debug stuck"
           + " assignments.",
       "1.6.2"),
-  TSERV_ASSIGNMENT_MAXCONCURRENT("tserver.assignment.concurrent.max", "2", PropertyType.COUNT,
+  TSERV_ASSIGNMENT_MAXCONCURRENT("tserver.assignment.concurrent.max", "2",
+      PropertyType.THREAD_COUNT,
       "The number of threads available to load tablets. Recoveries are still performed serially.",
       "1.7.0"),
   TSERV_SLOW_FLUSH_MILLIS("tserver.slow.flush.time", "100ms", PropertyType.TIMEDURATION,
@@ -849,19 +850,22 @@ public enum Property {
       "If a thread blocks more than this period of time waiting to get file permits,"
           + " debugging information will be written.",
       "1.9.3"),
-  TSERV_SUMMARY_PARTITION_THREADS("tserver.summary.partition.threads", "10", PropertyType.COUNT, """
-      Summary data must be retrieved from RFiles. For a large number of \
-      RFiles, the files are broken into partitions of 100k files. This setting \
-      determines how many of these groups of 100k RFiles will be processed \
-      concurrently.
-      """, "2.0.0"),
-  TSERV_SUMMARY_REMOTE_THREADS("tserver.summary.remote.threads", "128", PropertyType.COUNT, """
-      For a partitioned group of 100k RFiles, those files are grouped by \
-      tablet server. Then a remote tablet server is asked to gather summary \
-      data. This setting determines how many concurrent request are made per \
-      partition.
-      """, "2.0.0"),
-  TSERV_SUMMARY_RETRIEVAL_THREADS("tserver.summary.retrieval.threads", "10", PropertyType.COUNT,
+  TSERV_SUMMARY_PARTITION_THREADS("tserver.summary.partition.threads", "10",
+      PropertyType.THREAD_COUNT, """
+          Summary data must be retrieved from RFiles. For a large number of \
+          RFiles, the files are broken into partitions of 100k files. This setting \
+          determines how many of these groups of 100k RFiles will be processed \
+          concurrently.
+          """, "2.0.0"),
+  TSERV_SUMMARY_REMOTE_THREADS("tserver.summary.remote.threads", "128", PropertyType.THREAD_COUNT,
+      """
+          For a partitioned group of 100k RFiles, those files are grouped by \
+          tablet server. Then a remote tablet server is asked to gather summary \
+          data. This setting determines how many concurrent request are made per \
+          partition.
+          """, "2.0.0"),
+  TSERV_SUMMARY_RETRIEVAL_THREADS("tserver.summary.retrieval.threads", "10",
+      PropertyType.THREAD_COUNT,
       "The number of threads on each tablet server available to retrieve"
           + " summary data, that is not currently in cache, from RFiles.",
       "2.0.0"),
@@ -874,14 +878,14 @@ public enum Property {
           + " to specific tables (e.g. balancing tablets for table(s) within a group, see TableLoadBalancer).",
       "4.0.0"),
   TSERV_CONDITIONAL_UPDATE_THREADS_ROOT("tserver.conditionalupdate.threads.root", "16",
-      PropertyType.COUNT, "Numbers of threads for executing conditional updates on the root table.",
-      "4.0.0"),
+      PropertyType.THREAD_COUNT,
+      "Numbers of threads for executing conditional updates on the root table.", "4.0.0"),
   TSERV_CONDITIONAL_UPDATE_THREADS_META("tserver.conditionalupdate.threads.meta", "64",
-      PropertyType.COUNT,
+      PropertyType.THREAD_COUNT,
       "Numbers of threads for executing conditional updates on the metadata table.", "4.0.0"),
   TSERV_CONDITIONAL_UPDATE_THREADS_USER("tserver.conditionalupdate.threads.user", "64",
-      PropertyType.COUNT, "Numbers of threads for executing conditional updates on user tables.",
-      "4.0.0"),
+      PropertyType.THREAD_COUNT,
+      "Numbers of threads for executing conditional updates on user tables.", "4.0.0"),
 
   // accumulo garbage collector properties
   GC_PREFIX("gc.", null, PropertyType.PREFIX,
@@ -898,9 +902,9 @@ public enum Property {
       "1.3.5"),
   GC_PORT("gc.port.client", "9998", PropertyType.PORT,
       "The listening port for the garbage collector's monitor service.", "1.3.5"),
-  GC_DELETE_WAL_THREADS("gc.threads.delete.wal", "4", PropertyType.COUNT,
+  GC_DELETE_WAL_THREADS("gc.threads.delete.wal", "4", PropertyType.THREAD_COUNT,
       "The number of threads used to delete write-ahead logs and recovery files.", "2.1.4"),
-  GC_DELETE_THREADS("gc.threads.delete", "16", PropertyType.COUNT,
+  GC_DELETE_THREADS("gc.threads.delete", "16", PropertyType.THREAD_COUNT,
       "The number of threads used to delete RFiles.", "1.3.5"),
   GC_SAFEMODE("gc.safemode", "false", PropertyType.BOOLEAN,
       "Provides listing of files to be deleted but does not delete any files.", "2.1.0"),
@@ -1400,7 +1404,7 @@ public enum Property {
       "The number of consecutive failures at which the Compactor exits and the process terminates. A zero"
           + " value disables this feature.",
       "2.1.4"),
-  COMPACTOR_MINTHREADS("compactor.threads.minimum", "4", PropertyType.COUNT,
+  COMPACTOR_MINTHREADS("compactor.threads.minimum", "4", PropertyType.THREAD_COUNT,
       "The minimum number of threads to use to handle incoming requests.", "2.1.0"),
   COMPACTOR_MINTHREADS_TIMEOUT("compactor.threads.timeout", "0s", PropertyType.TIMEDURATION,
       "The time after which incoming request threads terminate with no work available.  Zero (0) will keep the threads alive indefinitely.",
@@ -1414,15 +1418,15 @@ public enum Property {
       "Properties in this category affect the behavior of the accumulo compaction coordinator server.",
       "2.1.0"),
   COMPACTION_COORDINATOR_RESERVATION_THREADS_ROOT("compaction.coordinator.reservation.threads.root",
-      "1", PropertyType.COUNT,
+      "1", PropertyType.THREAD_COUNT,
       "The number of threads used to reserve files for compaction in a tablet for the root tablet.",
       "4.0.0"),
   COMPACTION_COORDINATOR_RESERVATION_THREADS_META("compaction.coordinator.reservation.threads.meta",
-      "1", PropertyType.COUNT,
+      "1", PropertyType.THREAD_COUNT,
       "The number of threads used to reserve files for compaction in a tablet for accumulo.metadata tablets.",
       "4.0.0"),
   COMPACTION_COORDINATOR_RESERVATION_THREADS_USER("compaction.coordinator.reservation.threads.user",
-      "64", PropertyType.COUNT,
+      "64", PropertyType.THREAD_COUNT,
       "The number of threads used to reserve files for compaction in a tablet for user tables.",
       "4.0.0"),
   COMPACTION_COORDINATOR_DEAD_COMPACTOR_CHECK_INTERVAL(
