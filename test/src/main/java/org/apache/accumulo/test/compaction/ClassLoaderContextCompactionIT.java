@@ -140,28 +140,28 @@ public class ClassLoaderContextCompactionIT extends AccumuloClusterHarness {
             if (m.getTags().containsKey(MetricsInfo.RESOURCE_GROUP_TAG_KEY)
                 && m.getTags().get(MetricsInfo.RESOURCE_GROUP_TAG_KEY).equals(rgTagValue)) {
               LOG.info("{}", m);
-              cancellations.set(Long.parseLong(m.getValue()));
+              cancellations.addAndGet(Long.parseLong(m.getValue()));
             }
           } else if (s.startsWith(COMPACTOR_MAJC_COMPLETED.getName())) {
             Metric m = TestStatsDSink.parseStatsDMetric(s);
             if (m.getTags().containsKey(MetricsInfo.RESOURCE_GROUP_TAG_KEY)
                 && m.getTags().get(MetricsInfo.RESOURCE_GROUP_TAG_KEY).equals(rgTagValue)) {
               LOG.info("{}", m);
-              completions.set(Long.parseLong(m.getValue()));
+              completions.addAndGet(Long.parseLong(m.getValue()));
             }
           } else if (s.startsWith(COMPACTOR_MAJC_FAILED.getName())) {
             Metric m = TestStatsDSink.parseStatsDMetric(s);
             if (m.getTags().containsKey(MetricsInfo.RESOURCE_GROUP_TAG_KEY)
                 && m.getTags().get(MetricsInfo.RESOURCE_GROUP_TAG_KEY).equals(rgTagValue)) {
               LOG.info("{}", m);
-              failures.set(Long.parseLong(m.getValue()));
+              failures.addAndGet(Long.parseLong(m.getValue()));
             }
           } else if (s.startsWith(COMPACTOR_MAJC_FAILURES_TERMINATION.getName())) {
             Metric m = TestStatsDSink.parseStatsDMetric(s);
             if (m.getTags().containsKey(MetricsInfo.RESOURCE_GROUP_TAG_KEY)
                 && m.getTags().get(MetricsInfo.RESOURCE_GROUP_TAG_KEY).equals(rgTagValue)) {
               LOG.info("{}", m);
-              terminations.set(Long.parseLong(m.getValue()));
+              terminations.addAndGet(Long.parseLong(m.getValue()));
             }
           } else if (s.startsWith(COMPACTOR_MAJC_FAILURES_CONSECUTIVE.getName())) {
             Metric m = TestStatsDSink.parseStatsDMetric(s);
