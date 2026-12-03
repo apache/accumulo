@@ -36,6 +36,7 @@ import java.util.EnumSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 
 import org.apache.accumulo.core.client.Accumulo;
 import org.apache.accumulo.core.client.AccumuloClient;
@@ -123,7 +124,7 @@ public class ClassLoaderContextCompactionIT extends AccumuloClusterHarness {
 
     final String rgTagValue = MetricsUtil.formatString(GROUP1);
 
-    final var tailer = sink.tail("accumulo", m -> {
+    final Consumer<TestStatsDSink.Metric> metricConsumer = m -> {
       final String s = m.getName();
       if (s.startsWith(COMPACTOR_MAJC_CANCELLED.getName())) {
         if (m.getTags().containsKey(MetricsInfo.RESOURCE_GROUP_TAG_KEY)
@@ -157,12 +158,13 @@ public class ClassLoaderContextCompactionIT extends AccumuloClusterHarness {
         }
       }
 
-    });
+    };
 
     var uniqNames = getUniqueNames(2);
     final String table1 = uniqNames[0];
     final String clone = uniqNames[1];
-    try (AccumuloClient client = Accumulo.newClient().from(getClientProps()).build()) {
+    try (AccumuloClient client = Accumulo.newClient().from(getClientProps()).build();
+        var tailer = sink.tail("accumulo", metricConsumer)) {
       Wait.waitFor(() -> ExternalCompactionUtil.countCompactors(ResourceGroupId.of(GROUP1),
           (ClientContext) client) == 1);
       Set<HostAndPort> compactors =
@@ -240,7 +242,6 @@ public class ClassLoaderContextCompactionIT extends AccumuloClusterHarness {
       assertEquals(0, completions.get());
 
     } finally {
-      tailer.close();
       getCluster().getClusterControl().stopAllServers(ServerType.COMPACTOR);
     }
 

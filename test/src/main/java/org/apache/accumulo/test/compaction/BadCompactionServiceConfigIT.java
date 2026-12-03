@@ -33,6 +33,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
@@ -136,7 +137,7 @@ public class BadCompactionServiceConfigIT extends AccumuloClusterHarness {
   public void testUsingMisconfiguredService() throws Exception {
 
     final AtomicBoolean serviceMisconfigured = new AtomicBoolean(false);
-    final var tailer = sink.tail("accumulo", m -> {
+    final Consumer<TestStatsDSink.Metric> metricConsumer = m -> {
       final String s = m.getName();
 
       if (s.startsWith(COMPACTION_USER_SVC_ERRORS.getName())) {
@@ -149,12 +150,13 @@ public class BadCompactionServiceConfigIT extends AccumuloClusterHarness {
           LOG.error("Invalid value received: " + m.getValue());
         }
       }
-    });
+    };
 
     String table = getUniqueNames(1)[0];
 
     // Create a table that is configured to use a compaction service with bad configuration.
-    try (AccumuloClient client = Accumulo.newClient().from(getClientProps()).build()) {
+    try (AccumuloClient client = Accumulo.newClient().from(getClientProps()).build();
+        var tailer = sink.tail("accumulo", metricConsumer)) {
       NewTableConfiguration ntc = new NewTableConfiguration().setProperties(
           Map.of(Property.TABLE_COMPACTION_DISPATCHER_OPTS.getKey() + "service", "cs1"));
       client.tableOperations().create(table, ntc);
@@ -241,8 +243,6 @@ public class BadCompactionServiceConfigIT extends AccumuloClusterHarness {
       }
 
       fixerFuture.get();
-    } finally {
-      tailer.close();
     }
   }
 
@@ -251,7 +251,7 @@ public class BadCompactionServiceConfigIT extends AccumuloClusterHarness {
 
     final AtomicBoolean serviceMisconfigured = new AtomicBoolean(false);
     final AtomicLong tabletErrors = new AtomicLong(0);
-    final var tailer = sink.tail("accumulo", m -> {
+    final Consumer<TestStatsDSink.Metric> metricConsumer = m -> {
       final String s = m.getName();
 
       if (s.startsWith(MANAGER_USER_TGW_ERRORS.getName())) {
@@ -268,12 +268,13 @@ public class BadCompactionServiceConfigIT extends AccumuloClusterHarness {
           LOG.error("Invalid value received: " + m.getValue());
         }
       }
-    });
+    };
 
     String table = getUniqueNames(1)[0];
 
     // Create a table that is configured to use a compaction service that does not exist
-    try (AccumuloClient client = Accumulo.newClient().from(getClientProps()).build()) {
+    try (AccumuloClient client = Accumulo.newClient().from(getClientProps()).build();
+        var tailer = sink.tail("accumulo", metricConsumer)) {
 
       NewTableConfiguration ntc = new NewTableConfiguration().setProperties(
           Map.of(Property.TABLE_COMPACTION_DISPATCHER_OPTS.getKey() + "service", "cs5"));
@@ -339,8 +340,6 @@ public class BadCompactionServiceConfigIT extends AccumuloClusterHarness {
       fixerFuture.get();
       Wait.waitFor(() -> tabletErrors.get() == 0);
 
-    } finally {
-      tailer.close();
     }
   }
 }
