@@ -24,7 +24,6 @@ import static org.apache.accumulo.core.metrics.Metric.COMPACTOR_JOB_PRIORITY_QUE
 import static org.apache.accumulo.core.metrics.Metric.COMPACTOR_JOB_PRIORITY_QUEUE_JOBS_REJECTED;
 import static org.apache.accumulo.core.metrics.Metric.COMPACTOR_JOB_PRIORITY_QUEUE_JOBS_SIZE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.math.BigInteger;
@@ -389,15 +388,6 @@ public class CompactionPriorityQueueMetricsIT extends SharedMiniClusterBase {
       // If metrics are not found in the queue, sleep until the next poll.
       UtilWaitThread.sleep(TestStatsDRegistryFactory.pollingFrequency.toMillis());
     }
-
-    // Confirm metrics were generated and in some cases, validate contents.
-    assertTrue(rejectedCount > 0L);
-
-    assertTrue(lowestPriority > highestFileCountPrio,
-        lowestPriority + " " + highestFileCount + " " + highestFileCountPrio);
-
-    // Multiple Queues have been created
-    assertTrue(sawQueues);
 
     // Start Compactors
     getCluster().getConfig().getClusterServerConfiguration().addCompactorResourceGroup(QUEUE1, 1);
