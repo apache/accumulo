@@ -69,32 +69,20 @@ public class OnDemandTabletUnloadingIT extends SharedMiniClusterBase {
   private static final int managerTabletGroupWatcherInterval = 5;
   private static final int inactiveOnDemandTabletUnloaderInterval = 10;
   private static TestStatsDSink sink;
-  private static Thread metricConsumer;
+  private static TestStatsDSink.Tailer metricConsumer;
   private static Long ONDEMAND_ONLINE_COUNT = 0L;
 
   @BeforeAll
   public static void beforeAll() throws Exception {
 
     sink = new TestStatsDSink();
-    metricConsumer = new Thread(() -> {
-      while (!Thread.currentThread().isInterrupted()) {
-        List<String> statsDMetrics = sink.getLines();
-        for (String line : statsDMetrics) {
-          if (Thread.currentThread().isInterrupted()) {
-            break;
-          }
-          if (line.startsWith("accumulo")) {
-            TestStatsDSink.Metric metric = TestStatsDSink.parseStatsDMetric(line);
-            if (TSERVER_TABLETS_ONLINE_ONDEMAND.getName().equals(metric.getName())) {
-              Long val = Long.parseLong(metric.getValue());
-              System.out.println(val);
-              ONDEMAND_ONLINE_COUNT = val;
-            }
-          }
-        }
+    metricConsumer = sink.tail("accumulo", metric -> {
+      if (TSERVER_TABLETS_ONLINE_ONDEMAND.getName().equals(metric.getName())) {
+        Long val = Long.parseLong(metric.getValue());
+        System.out.println(val);
+        ONDEMAND_ONLINE_COUNT = val;
       }
     });
-    metricConsumer.start();
 
     SharedMiniClusterBase.startMiniClusterWithConfig((cfg, core) -> {
       cfg.getClusterServerConfiguration().setNumDefaultScanServers(1);
@@ -120,8 +108,7 @@ public class OnDemandTabletUnloadingIT extends SharedMiniClusterBase {
   public static void after() throws Exception {
     SharedMiniClusterBase.stopMiniCluster();
     sink.close();
-    metricConsumer.interrupt();
-    metricConsumer.join();
+    metricConsumer.close();
   }
 
   @BeforeEach

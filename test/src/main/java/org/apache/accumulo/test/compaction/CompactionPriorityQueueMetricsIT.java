@@ -37,7 +37,6 @@ import java.util.Map;
 import java.util.SortedSet;
 import java.util.TreeSet;
 import java.util.concurrent.LinkedBlockingQueue;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.apache.accumulo.core.client.Accumulo;
 import org.apache.accumulo.core.client.AccumuloClient;
@@ -67,7 +66,6 @@ import org.apache.accumulo.core.spi.compaction.SimpleCompactionDispatcher;
 import org.apache.accumulo.core.spi.crypto.NoCryptoServiceFactory;
 import org.apache.accumulo.core.util.UtilWaitThread;
 import org.apache.accumulo.core.util.compaction.CompactionJobPrioritizer;
-import org.apache.accumulo.core.util.threads.Threads;
 import org.apache.accumulo.minicluster.MemoryUnit;
 import org.apache.accumulo.minicluster.ServerType;
 import org.apache.accumulo.miniclusterImpl.MiniAccumuloConfigImpl;
@@ -112,8 +110,7 @@ public class CompactionPriorityQueueMetricsIT extends SharedMiniClusterBase {
 
   // Metrics collector Thread
   final LinkedBlockingQueue<TestStatsDSink.Metric> queueMetrics = new LinkedBlockingQueue<>();
-  final AtomicBoolean shutdownTailer = new AtomicBoolean(false);
-  Thread metricsTailer;
+  TestStatsDSink.Tailer metricsTailer;
 
   @BeforeEach
   public void setupMetricsTest() throws Exception {
@@ -139,28 +136,13 @@ public class CompactionPriorityQueueMetricsIT extends SharedMiniClusterBase {
       rootPath = getCluster().getTemporaryPath().toString();
     }
     queueMetrics.clear();
-    shutdownTailer.set(false);
-    metricsTailer = Threads.createNonCriticalThread("metric-tailer", () -> {
-      while (!shutdownTailer.get()) {
-        List<String> statsDMetrics = sink.getLines();
-        for (String s : statsDMetrics) {
-          if (shutdownTailer.get()) {
-            break;
-          }
-          if (s.startsWith("accumulo.compaction.queue")) {
-            queueMetrics.add(TestStatsDSink.parseStatsDMetric(s));
-          }
-        }
-      }
-    });
-    metricsTailer.start();
+    metricsTailer = sink.tail("accumulo.compaction.queue", queueMetrics::add);
   }
 
   @AfterEach
   public void teardownMetricsTest() throws Exception {
-    shutdownTailer.set(true);
     if (metricsTailer != null) {
-      metricsTailer.join();
+      metricsTailer.close();
     }
   }
 

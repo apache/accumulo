@@ -33,10 +33,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.net.URL;
 import java.util.EnumSet;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
 import org.apache.accumulo.core.client.Accumulo;
@@ -57,7 +55,6 @@ import org.apache.accumulo.core.metrics.MetricsInfo;
 import org.apache.accumulo.core.metrics.MetricsUtil;
 import org.apache.accumulo.core.spi.metrics.LoggingMeterRegistryFactory;
 import org.apache.accumulo.core.util.compaction.ExternalCompactionUtil;
-import org.apache.accumulo.core.util.threads.Threads;
 import org.apache.accumulo.minicluster.ServerType;
 import org.apache.accumulo.miniclusterImpl.MiniAccumuloClusterImpl;
 import org.apache.accumulo.miniclusterImpl.MiniAccumuloConfigImpl;
@@ -65,7 +62,6 @@ import org.apache.accumulo.test.functional.ReadWriteIT;
 import org.apache.accumulo.test.harness.AccumuloClusterHarness;
 import org.apache.accumulo.test.metrics.TestStatsDRegistryFactory;
 import org.apache.accumulo.test.metrics.TestStatsDSink;
-import org.apache.accumulo.test.metrics.TestStatsDSink.Metric;
 import org.apache.accumulo.test.util.Wait;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.FileSystem;
@@ -119,7 +115,6 @@ public class ClassLoaderContextCompactionIT extends AccumuloClusterHarness {
   @Test
   public void testClassLoaderContextErrorKillsCompactor() throws Exception {
 
-    final AtomicBoolean shutdownTailer = new AtomicBoolean(false);
     final AtomicLong cancellations = new AtomicLong(0);
     final AtomicLong completions = new AtomicLong(0);
     final AtomicLong failures = new AtomicLong(0);
@@ -128,54 +123,41 @@ public class ClassLoaderContextCompactionIT extends AccumuloClusterHarness {
 
     final String rgTagValue = MetricsUtil.formatString(GROUP1);
 
-    final Thread thread = Threads.createNonCriticalThread("metric-tailer", () -> {
-      while (!shutdownTailer.get()) {
-        List<String> statsDMetrics = sink.getLines();
-        for (String s : statsDMetrics) {
-          if (shutdownTailer.get()) {
-            break;
-          }
-          if (s.startsWith(COMPACTOR_MAJC_CANCELLED.getName())) {
-            Metric m = TestStatsDSink.parseStatsDMetric(s);
-            if (m.getTags().containsKey(MetricsInfo.RESOURCE_GROUP_TAG_KEY)
-                && m.getTags().get(MetricsInfo.RESOURCE_GROUP_TAG_KEY).equals(rgTagValue)) {
-              LOG.info("{}", m);
-              cancellations.addAndGet(Long.parseLong(m.getValue()));
-            }
-          } else if (s.startsWith(COMPACTOR_MAJC_COMPLETED.getName())) {
-            Metric m = TestStatsDSink.parseStatsDMetric(s);
-            if (m.getTags().containsKey(MetricsInfo.RESOURCE_GROUP_TAG_KEY)
-                && m.getTags().get(MetricsInfo.RESOURCE_GROUP_TAG_KEY).equals(rgTagValue)) {
-              LOG.info("{}", m);
-              completions.addAndGet(Long.parseLong(m.getValue()));
-            }
-          } else if (s.startsWith(COMPACTOR_MAJC_FAILED.getName())) {
-            Metric m = TestStatsDSink.parseStatsDMetric(s);
-            if (m.getTags().containsKey(MetricsInfo.RESOURCE_GROUP_TAG_KEY)
-                && m.getTags().get(MetricsInfo.RESOURCE_GROUP_TAG_KEY).equals(rgTagValue)) {
-              LOG.info("{}", m);
-              failures.addAndGet(Long.parseLong(m.getValue()));
-            }
-          } else if (s.startsWith(COMPACTOR_MAJC_FAILURES_TERMINATION.getName())) {
-            Metric m = TestStatsDSink.parseStatsDMetric(s);
-            if (m.getTags().containsKey(MetricsInfo.RESOURCE_GROUP_TAG_KEY)
-                && m.getTags().get(MetricsInfo.RESOURCE_GROUP_TAG_KEY).equals(rgTagValue)) {
-              LOG.info("{}", m);
-              terminations.addAndGet(Long.parseLong(m.getValue()));
-            }
-          } else if (s.startsWith(COMPACTOR_MAJC_FAILURES_CONSECUTIVE.getName())) {
-            Metric m = TestStatsDSink.parseStatsDMetric(s);
-            if (m.getTags().containsKey(MetricsInfo.RESOURCE_GROUP_TAG_KEY)
-                && m.getTags().get(MetricsInfo.RESOURCE_GROUP_TAG_KEY).equals(rgTagValue)) {
-              LOG.info("{}", m);
-              consecutive.getAndUpdate(prev -> Math.max(prev, Long.parseLong(m.getValue())));
-            }
-          }
-
+    final var tailer = sink.tail("accumulo", m -> {
+      final String s = m.getName();
+      if (s.startsWith(COMPACTOR_MAJC_CANCELLED.getName())) {
+        if (m.getTags().containsKey(MetricsInfo.RESOURCE_GROUP_TAG_KEY)
+            && m.getTags().get(MetricsInfo.RESOURCE_GROUP_TAG_KEY).equals(rgTagValue)) {
+          LOG.info("{}", m);
+          cancellations.addAndGet(Long.parseLong(m.getValue()));
+        }
+      } else if (s.startsWith(COMPACTOR_MAJC_COMPLETED.getName())) {
+        if (m.getTags().containsKey(MetricsInfo.RESOURCE_GROUP_TAG_KEY)
+            && m.getTags().get(MetricsInfo.RESOURCE_GROUP_TAG_KEY).equals(rgTagValue)) {
+          LOG.info("{}", m);
+          completions.addAndGet(Long.parseLong(m.getValue()));
+        }
+      } else if (s.startsWith(COMPACTOR_MAJC_FAILED.getName())) {
+        if (m.getTags().containsKey(MetricsInfo.RESOURCE_GROUP_TAG_KEY)
+            && m.getTags().get(MetricsInfo.RESOURCE_GROUP_TAG_KEY).equals(rgTagValue)) {
+          LOG.info("{}", m);
+          failures.addAndGet(Long.parseLong(m.getValue()));
+        }
+      } else if (s.startsWith(COMPACTOR_MAJC_FAILURES_TERMINATION.getName())) {
+        if (m.getTags().containsKey(MetricsInfo.RESOURCE_GROUP_TAG_KEY)
+            && m.getTags().get(MetricsInfo.RESOURCE_GROUP_TAG_KEY).equals(rgTagValue)) {
+          LOG.info("{}", m);
+          terminations.addAndGet(Long.parseLong(m.getValue()));
+        }
+      } else if (s.startsWith(COMPACTOR_MAJC_FAILURES_CONSECUTIVE.getName())) {
+        if (m.getTags().containsKey(MetricsInfo.RESOURCE_GROUP_TAG_KEY)
+            && m.getTags().get(MetricsInfo.RESOURCE_GROUP_TAG_KEY).equals(rgTagValue)) {
+          LOG.info("{}", m);
+          consecutive.getAndUpdate(prev -> Math.max(prev, Long.parseLong(m.getValue())));
         }
       }
+
     });
-    thread.start();
 
     var uniqNames = getUniqueNames(2);
     final String table1 = uniqNames[0];
@@ -258,8 +240,7 @@ public class ClassLoaderContextCompactionIT extends AccumuloClusterHarness {
       assertEquals(0, completions.get());
 
     } finally {
-      shutdownTailer.set(true);
-      thread.join();
+      tailer.close();
       getCluster().getClusterControl().stopAllServers(ServerType.COMPACTOR);
     }
 
