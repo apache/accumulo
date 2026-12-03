@@ -175,6 +175,7 @@ public class DeadCompactionDetector {
       compactors.unresponsive()
           .forEach(hostAndPort -> unresponsiveCounts.merge(hostAndPort, 1L, Long::sum));
     } else {
+      unresponsiveCounts.clear();
       return;
     }
 
@@ -240,7 +241,7 @@ public class DeadCompactionDetector {
       // Its possible that a compaction committed while going through the steps above, if so then
       // that is ok and marking it failed will end up being a no-op.
       tabletCompactions.values().forEach(tc -> {
-        log.info("Compaction believed to be dead, failing it: {}}", tc);
+        log.info("Compaction believed to be dead, failing it: {}", tc);
       });
       CompactionCoordinator.compactionsFailed(context,
           Maps.transformValues(tabletCompactions, tc -> tc == null ? null : tc.extent));
