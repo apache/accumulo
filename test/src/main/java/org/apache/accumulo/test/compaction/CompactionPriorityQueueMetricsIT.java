@@ -374,7 +374,7 @@ public class CompactionPriorityQueueMetricsIT extends SharedMiniClusterBase {
         }
         if (qm.getName().contains(COMPACTOR_JOB_PRIORITY_QUEUE_JOBS_REJECTED.getName())
             && qm.getTags().containsValue(QUEUE1_METRIC_LABEL)) {
-          // statsd counters are per-poll deltas, so sum
+          // micrometer FunctionCounter, statsd only sends per-poll deltas, so sum
           rejectedCount += Long.parseLong(qm.getValue());
         } else if (qm.getName().contains(COMPACTOR_JOB_PRIORITY_QUEUE_JOBS_PRIORITY.getName())
             && qm.getTags().containsValue(QUEUE1_METRIC_LABEL)) {
