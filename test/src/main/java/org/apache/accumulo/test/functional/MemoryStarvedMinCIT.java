@@ -26,7 +26,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -47,7 +46,6 @@ import org.apache.accumulo.test.harness.MiniClusterConfigurationCallback;
 import org.apache.accumulo.test.harness.SharedMiniClusterBase;
 import org.apache.accumulo.test.metrics.TestStatsDRegistryFactory;
 import org.apache.accumulo.test.metrics.TestStatsDSink;
-import org.apache.accumulo.test.metrics.TestStatsDSink.Metric;
 import org.apache.hadoop.conf.Configuration;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -81,36 +79,24 @@ public class MemoryStarvedMinCIT extends SharedMiniClusterBase {
   private static final AtomicInteger LOW_MEM_DETECTED = new AtomicInteger(0);
   private static final DoubleAdder MINC_PAUSED_COUNT = new DoubleAdder();
   private static TestStatsDSink sink;
-  private static Thread metricConsumer;
+  private static TestStatsDSink.Tailer metricConsumer;
 
   @BeforeAll
   public static void start() throws Exception {
     sink = new TestStatsDSink();
-    metricConsumer = new Thread(() -> {
-      while (!Thread.currentThread().isInterrupted()) {
-        List<String> statsDMetrics = sink.getLines();
-        for (String line : statsDMetrics) {
-          if (Thread.currentThread().isInterrupted()) {
-            break;
-          }
-          if (line.startsWith("accumulo")) {
-            Metric metric = TestStatsDSink.parseStatsDMetric(line);
-            if (MINC_PAUSED.getName().equals(metric.getName())) {
-              double val = Double.parseDouble(metric.getValue());
-              MINC_PAUSED_COUNT.add(val);
-            } else if (metric.getName().equals(LOW_MEMORY.getName())) {
-              String process = metric.getTags().get(MetricsInfo.PROCESS_NAME_TAG_KEY);
-              if (process != null && process
-                  .contains(MetricsUtil.formatString(ServerId.Type.TABLET_SERVER.name()))) {
-                int val = Integer.parseInt(metric.getValue());
-                LOW_MEM_DETECTED.set(val);
-              }
-            }
-          }
+    metricConsumer = sink.tail("accumulo", metric -> {
+      if (MINC_PAUSED.getName().equals(metric.getName())) {
+        double val = Double.parseDouble(metric.getValue());
+        MINC_PAUSED_COUNT.add(val);
+      } else if (metric.getName().equals(LOW_MEMORY.getName())) {
+        String process = metric.getTags().get(MetricsInfo.PROCESS_NAME_TAG_KEY);
+        if (process != null
+            && process.contains(MetricsUtil.formatString(ServerId.Type.TABLET_SERVER.name()))) {
+          int val = Integer.parseInt(metric.getValue());
+          LOW_MEM_DETECTED.set(val);
         }
       }
     });
-    metricConsumer.start();
 
     SharedMiniClusterBase.startMiniClusterWithConfig(new MemoryStarvedITConfiguration());
   }
@@ -119,8 +105,7 @@ public class MemoryStarvedMinCIT extends SharedMiniClusterBase {
   public static void stop() throws Exception {
     SharedMiniClusterBase.stopMiniCluster();
     sink.close();
-    metricConsumer.interrupt();
-    metricConsumer.join();
+    metricConsumer.close();
   }
 
   @BeforeEach

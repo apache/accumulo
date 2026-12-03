@@ -30,6 +30,9 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 
 import org.apache.accumulo.core.util.threads.Threads;
 import org.slf4j.Logger;
@@ -133,6 +136,36 @@ public class TestStatsDSink implements Closeable {
     List<String> metrics = new ArrayList<>(received.size());
     received.drainTo(metrics);
     return metrics;
+  }
+
+  public interface Tailer extends AutoCloseable {
+    @Override
+    void close() throws InterruptedException;
+  }
+
+  /**
+   * Starts a thread that parses each received line starting with prefix and passes it to consumer.
+   * Closing the returned object stops the thread.
+   */
+  public Tailer tail(String prefix, Consumer<Metric> consumer) {
+    AtomicBoolean stop = new AtomicBoolean(false);
+    Thread thread = Threads.createNonCriticalThread("metric-tailer", () -> {
+      try {
+        while (!stop.get()) {
+          String line = received.poll(100, TimeUnit.MILLISECONDS);
+          if (line != null && line.startsWith(prefix)) {
+            consumer.accept(parseStatsDMetric(line));
+          }
+        }
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
+    });
+    thread.start();
+    return () -> {
+      stop.set(true);
+      thread.join();
+    };
   }
 
   public String getLine() {
