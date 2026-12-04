@@ -80,6 +80,7 @@ import org.apache.accumulo.core.fate.FateClient;
 import org.apache.accumulo.core.fate.FateId;
 import org.apache.accumulo.core.fate.FateInstanceType;
 import org.apache.accumulo.core.fate.FateKey;
+import org.apache.accumulo.core.gc.GcCandidate;
 import org.apache.accumulo.core.iteratorsImpl.system.SystemIteratorUtil;
 import org.apache.accumulo.core.logging.ConditionalLogger.ConditionalLogAction;
 import org.apache.accumulo.core.logging.TabletLogger;
@@ -92,7 +93,6 @@ import org.apache.accumulo.core.metadata.schema.Ample.RejectionHandler;
 import org.apache.accumulo.core.metadata.schema.CompactionMetadata;
 import org.apache.accumulo.core.metadata.schema.ExternalCompactionId;
 import org.apache.accumulo.core.metadata.schema.TabletMetadata;
-import org.apache.accumulo.core.metadata.schema.TabletMetadata.ColumnType;
 import org.apache.accumulo.core.metrics.MetricsProducer;
 import org.apache.accumulo.core.securityImpl.thrift.TCredentials;
 import org.apache.accumulo.core.spi.compaction.CompactionJob;
@@ -108,7 +108,7 @@ import org.apache.accumulo.core.util.threads.Threads;
 import org.apache.accumulo.manager.Manager;
 import org.apache.accumulo.manager.compaction.coordinator.commit.CommitCompaction;
 import org.apache.accumulo.manager.compaction.coordinator.commit.CompactionCommitData;
-import org.apache.accumulo.manager.compaction.coordinator.commit.RenameCompactionFile;
+import org.apache.accumulo.manager.compaction.coordinator.commit.HandleEmptyFile;
 import org.apache.accumulo.manager.compaction.queue.CompactionJobQueues;
 import org.apache.accumulo.manager.compaction.queue.ResolvedCompactionJob;
 import org.apache.accumulo.manager.tableOps.FateEnv;
@@ -118,7 +118,6 @@ import org.apache.accumulo.server.compaction.CompactionConfigStorage;
 import org.apache.accumulo.server.compaction.CompactionPluginUtils;
 import org.apache.accumulo.server.security.AuditedSecurityOperation;
 import org.apache.accumulo.server.tablets.TabletNameGenerator;
-import org.apache.accumulo.server.util.FindCompactionTmpFiles;
 import org.apache.hadoop.fs.FileStatus;
 import org.apache.hadoop.fs.Path;
 import org.apache.thrift.TException;
@@ -131,6 +130,7 @@ import com.github.benmanes.caffeine.cache.LoadingCache;
 import com.github.benmanes.caffeine.cache.Weigher;
 import com.google.common.base.Preconditions;
 import com.google.common.base.Suppliers;
+import com.google.common.collect.Sets;
 import com.google.common.net.HostAndPort;
 
 import io.micrometer.core.instrument.MeterRegistry;
@@ -416,7 +416,7 @@ public class CompactionCoordinator
     if (ecm != null) {
       result = createThriftJob(externalCompactionId, ecm, rcJob, compactionConfig);
       TabletLogger.compacting(rcJob.getExtent(), rcJob.getSelectedFateId(), cid, compactorAddress,
-          rcJob, ecm.getCompactTmpName());
+          rcJob, ecm.getOutputFile());
     }
 
     if (result == null) {
@@ -451,13 +451,13 @@ public class CompactionCoordinator
   }
 
   protected CompactionMetadata createExternalCompactionMetadata(ResolvedCompactionJob job,
-      String compactorAddress, ExternalCompactionId externalCompactionId) {
+      String compactorAddress) {
     boolean propDels = !job.isCompactingAll();
     FateId fateId = job.getSelectedFateId();
 
     Consumer<String> directoryCreator = dir -> checkTabletDir(job.getExtent(), new Path(dir));
     ReferencedTabletFile newFile = TabletNameGenerator.getNextDataFilenameForMajc(propDels, ctx,
-        job.getExtent(), job.getTabletDir(), directoryCreator, externalCompactionId);
+        job.getExtent(), job.getTabletDir(), directoryCreator);
 
     return new CompactionMetadata(job.getJobFiles(), newFile, compactorAddress, job.getKind(),
         job.getPriority(), job.getGroup(), propDels, fateId);
@@ -499,7 +499,7 @@ public class CompactionCoordinator
           var tabletMutator = tabletsMutator.mutateTablet(extent).requireAbsentOperation()
               .requireCheckSuccess(reservationCheck);
 
-          var ecm = createExternalCompactionMetadata(rcJob, compactorAddress, externalCompactionId);
+          var ecm = createExternalCompactionMetadata(rcJob, compactorAddress);
 
           if (rcJob.isOverlapsSelectedFiles()) {
             // There is corresponding code in CompactionReservationCheck that ensures this delete is
@@ -572,7 +572,7 @@ public class CompactionCoordinator
     });
 
     Map<String,String> overrides = CompactionPluginUtils.computeOverrides(compactionConfig, ctx,
-        rcJob.getExtent(), rcJob.getFiles(), selectedFiles, ecm.getCompactTmpName());
+        rcJob.getExtent(), rcJob.getFiles(), selectedFiles, ecm.getOutputFile());
 
     IteratorConfig iteratorSettings = SystemIteratorUtil
         .toIteratorConfig(compactionConfig.map(CompactionConfig::getIterators).orElse(List.of()));
@@ -589,7 +589,7 @@ public class CompactionCoordinator
     }
 
     return new TExternalCompactionJob(externalCompactionId, rcJob.getExtent().toThrift(), files,
-        iteratorSettings, ecm.getCompactTmpName().getNormalizedPathStr(), ecm.getPropagateDeletes(),
+        iteratorSettings, ecm.getOutputFile().getNormalizedPathStr(), ecm.getPropagateDeletes(),
         TCompactionKind.valueOf(ecm.getKind().name()), fateId == null ? null : fateId.toThrift(),
         overrides);
   }
@@ -777,7 +777,7 @@ public class CompactionCoordinator
 
     // Start a fate transaction to commit the compaction.
     CompactionMetadata ecm = tabletMeta.getExternalCompactions().get(ecid);
-    var renameOp = new RenameCompactionFile(new CompactionCommitData(ecid, extent, ecm, stats));
+    var renameOp = new HandleEmptyFile(new CompactionCommitData(ecid, extent, ecm, stats));
     localFate.seedTransaction(Fate.FateOperation.COMMIT_COMPACTION,
         FateKey.forCompactionCommit(ecid), renameOp, true);
   }
@@ -878,38 +878,32 @@ public class CompactionCoordinator
   static void compactionFailedForLevel(ServerContext ctx,
       Map<KeyExtent,Set<ExternalCompactionId>> compactions) {
 
-    // CompactionFailed is called from the Compactor when either a compaction fails or is cancelled
-    // and it's called from the DeadCompactionDetector. Remove compaction tmp files from the tablet
-    // directory that have a corresponding ecid in the name. Must delete any tmp files before
-    // removing compaction entry from metadata table. This ensures that in the event of process
-    // death that the dead compaction will be detected in the future and the files removed then.
+    // Insert GC candidates to clean up files for failed compactions. CompactionFailed is called
+    // from the Compactor when either a compaction fails or is cancelled and it's called from the
+    // DeadCompactionDetector. The DeadCompactionDetector can call this for compactions that are
+    // either dead or completed, it may see completed compactions as dead because of a race
+    // condition. For completed compactions, this should be a noop because completed compaction will
+    // not exist in tablet metadata. Must insert GC candidates before removing the compaction entry
+    // from metadata table. This ensures that in the event of process death that the dead compaction
+    // will be detected in the future and GC candidates will be inserted then.
     try (var tablets = ctx.getAmple().readTablets()
-        .forTablets(compactions.keySet(), Optional.empty()).fetch(ColumnType.DIR).build()) {
-      Set<Path> tmpFilesToDelete = new HashSet<>();
-      for (TabletMetadata tm : tablets) {
-        var extent = tm.getExtent();
-        var ecidsForTablet = compactions.get(extent);
-        FindCompactionTmpFiles.findTmpFiles(ctx, extent.tableId(), tm.getDirName(), ecidsForTablet,
-            tmpFilesToDelete::add);
-      }
-      FindCompactionTmpFiles.deleteTempFiles(ctx, tmpFilesToDelete);
-    }
+        .forTablets(compactions.keySet(), Optional.empty()).fetch(ECOMP).build()) {
 
-    // CompactionFailed is called from the Compactor when either a compaction fails or is cancelled
-    // and it's called from the DeadCompactionDetector. Remove compaction tmp files from the tablet
-    // directory that have a corresponding ecid in the name. Must delete any tmp files before
-    // removing compaction entry from metadata table. This ensures that in the event of process
-    // death that the dead compaction will be detected in the future and the files removed then.
-    try (var tablets = ctx.getAmple().readTablets()
-        .forTablets(compactions.keySet(), Optional.empty()).fetch(ColumnType.DIR).build()) {
-      Set<Path> tmpFilesToDelete = new HashSet<>();
+      Map<DataLevel,List<GcCandidate>> gcCandidates = new HashMap<>();
       for (TabletMetadata tm : tablets) {
         var extent = tm.getExtent();
-        var ecidsForTablet = compactions.get(extent);
-        FindCompactionTmpFiles.findTmpFiles(ctx, extent.tableId(), tm.getDirName(), ecidsForTablet,
-            tmpFilesToDelete::add);
+        // the intersection is compactions that are failed and still exist in metadata
+        Sets.intersection(compactions.get(extent), tm.getExternalCompactions().keySet())
+            .forEach(ecid -> {
+              var file =
+                  tm.getExternalCompactions().get(ecid).getOutputFile().getNormalizedPathStr();
+              gcCandidates.computeIfAbsent(DataLevel.of(tm.getTableId()), tid -> new ArrayList<>())
+                  .add(GcCandidate.forTabletFile(file));
+            });
       }
-      FindCompactionTmpFiles.deleteTempFiles(ctx, tmpFilesToDelete);
+
+      // write GC candidates to metadata table
+      gcCandidates.forEach(ctx.getAmple()::putGcFileAndDirCandidates);
     }
 
     try (var tabletsMutator = ctx.getAmple().conditionallyMutateTablets()) {

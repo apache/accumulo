@@ -206,6 +206,10 @@ public interface Ample {
   }
 
   default void putGcCandidates(TableId tableId, Collection<StoredTabletFile> candidates) {
+    putGcCandidates(DataLevel.of(tableId), candidates);
+  }
+
+  default void putGcCandidates(DataLevel tableId, Collection<StoredTabletFile> candidates) {
     throw new UnsupportedOperationException();
   }
 
@@ -213,6 +217,10 @@ public interface Ample {
    * Unlike {@link #putGcCandidates(TableId, Collection)} this takes file and dir GC candidates.
    */
   default void putGcFileAndDirCandidates(TableId tableId, Collection<GcCandidate> candidates) {
+    putGcFileAndDirCandidates(DataLevel.of(tableId), candidates);
+  }
+
+  default void putGcFileAndDirCandidates(DataLevel dataLevel, Collection<GcCandidate> candidates) {
     throw new UnsupportedOperationException();
   }
 
@@ -657,7 +665,7 @@ public interface Ample {
     throw new UnsupportedOperationException();
   }
 
-  record OrphanedCompaction(ExternalCompactionId id, TableId table, String dir) {
+  record OrphanedCompaction(ExternalCompactionId id, TableId table, String outputFile) {
   }
 
   /**

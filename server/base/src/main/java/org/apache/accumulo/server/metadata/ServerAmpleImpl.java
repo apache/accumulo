@@ -34,7 +34,6 @@ import org.apache.accumulo.core.client.Scanner;
 import org.apache.accumulo.core.client.TableNotFoundException;
 import org.apache.accumulo.core.data.Mutation;
 import org.apache.accumulo.core.data.Range;
-import org.apache.accumulo.core.data.TableId;
 import org.apache.accumulo.core.data.Value;
 import org.apache.accumulo.core.dataImpl.KeyExtent;
 import org.apache.accumulo.core.fate.FateId;
@@ -128,27 +127,15 @@ public class ServerAmpleImpl extends AmpleImpl implements Ample {
   }
 
   @Override
-  public void putGcCandidates(TableId tableId, Collection<StoredTabletFile> candidates) {
-
-    if (SystemTables.ROOT.tableId().equals(tableId)) {
-      mutateRootGcCandidates(rgcc -> rgcc.add(candidates.stream()));
-      return;
-    }
-
-    try (BatchWriter writer = context.createBatchWriter(getMetaTable(DataLevel.of(tableId)))) {
-      for (StoredTabletFile file : candidates) {
-        writer.addMutation(
-            MetadataSchema.DeletesSection.createDeleteMutation(GcCandidate.forTabletFile(file)));
-      }
-    } catch (MutationsRejectedException | TableNotFoundException e) {
-      throw new IllegalStateException(e);
-    }
+  public void putGcCandidates(DataLevel dataLevel, Collection<StoredTabletFile> candidates) {
+    putGcFileAndDirCandidates(dataLevel,
+        candidates.stream().map(GcCandidate::forTabletFile).toList());
   }
 
   @Override
-  public void putGcFileAndDirCandidates(TableId tableId, Collection<GcCandidate> candidates) {
+  public void putGcFileAndDirCandidates(DataLevel dataLevel, Collection<GcCandidate> candidates) {
 
-    if (DataLevel.of(tableId) == DataLevel.ROOT) {
+    if (dataLevel == DataLevel.ROOT) {
       // Directories are unexpected for the root tablet, so convert to stored tablet file
       Preconditions.checkState(
           candidates.stream().allMatch(gcc -> gcc.getType() == GcCandidate.Type.TABLET_FILE));
@@ -157,7 +144,7 @@ public class ServerAmpleImpl extends AmpleImpl implements Ample {
       return;
     }
 
-    try (BatchWriter writer = context.createBatchWriter(getMetaTable(DataLevel.of(tableId)))) {
+    try (BatchWriter writer = context.createBatchWriter(getMetaTable(dataLevel))) {
       for (var fileOrDir : candidates) {
         writer.addMutation(MetadataSchema.DeletesSection.createDeleteMutation(fileOrDir));
       }

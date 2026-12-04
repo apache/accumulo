@@ -284,8 +284,14 @@ public class UpdateTabletsTest {
     EasyMock.expect(tabletMeta.getLogs()).andReturn(List.of()).atLeastOnce();
     EasyMock.expect(tabletMeta.hasMerged()).andReturn(false).atLeastOnce();
     EasyMock.expect(tabletMeta.getCloned()).andReturn(null).atLeastOnce();
-    Map<ExternalCompactionId,CompactionMetadata> compactions = EasyMock.mock(Map.class);
-    EasyMock.expect(compactions.keySet()).andReturn(Set.of(cid1, cid2, cid3)).anyTimes();
+    CompactionMetadata cm1 = EasyMock.mock(CompactionMetadata.class);
+    EasyMock.expect(cm1.getOutputFile()).andReturn(newSTF(1000).getTabletFile()).atLeastOnce();
+    CompactionMetadata cm2 = EasyMock.mock(CompactionMetadata.class);
+    EasyMock.expect(cm2.getOutputFile()).andReturn(newSTF(1001).getTabletFile()).atLeastOnce();
+    CompactionMetadata cm3 = EasyMock.mock(CompactionMetadata.class);
+    EasyMock.expect(cm3.getOutputFile()).andReturn(newSTF(1002).getTabletFile()).atLeastOnce();
+    Map<ExternalCompactionId,CompactionMetadata> compactions =
+        Map.of(cid1, cm1, cid2, cm2, cid3, cm3);
     EasyMock.expect(tabletMeta.getExternalCompactions()).andReturn(compactions).atLeastOnce();
     EasyMock.expect(tabletMeta.getFilesMap()).andReturn(tabletFiles).atLeastOnce();
     EasyMock.expect(tabletMeta.getFiles()).andReturn(tabletFiles.keySet());
@@ -310,7 +316,6 @@ public class UpdateTabletsTest {
         UnSplittableMetadata.toUnSplittable(origExtent, 1000, 1001, 1002, tabletFiles.keySet());
     EasyMock.expect(tabletMeta.getUnSplittable()).andReturn(usm).atLeastOnce();
     EasyMock.expect(tabletMeta.getMigration()).andReturn(migration).atLeastOnce();
-    EasyMock.expect(tabletMeta.getDirName()).andReturn("td1").atLeastOnce();
 
     EasyMock.expect(ample.readTablet(origExtent)).andReturn(tabletMeta);
 
@@ -417,7 +422,7 @@ public class UpdateTabletsTest {
     EasyMock.expectLastCall().anyTimes();
 
     EasyMock.replay(fateEnv, context, ample, tabletMeta, fileRangeCache, tabletsMutator,
-        tablet1Mutator, tablet2Mutator, tablet3Mutator, cr, compactions);
+        tablet1Mutator, tablet2Mutator, tablet3Mutator, cr, cm1, cm2, cm3);
     // Now we can actually test the split code that writes the new tablets with a bunch columns in
     // the original tablet
     SortedSet<Text> splits = new TreeSet<>(List.of(newExtent1.endRow(), newExtent2.endRow()));
@@ -429,11 +434,13 @@ public class UpdateTabletsTest {
     updateTablets.call(fateId, fateEnv);
 
     EasyMock.verify(fateEnv, context, ample, tabletMeta, fileRangeCache, tabletsMutator,
-        tablet1Mutator, tablet2Mutator, tablet3Mutator, cr, compactions);
+        tablet1Mutator, tablet2Mutator, tablet3Mutator, cr, cm1, cm2, cm3);
 
-    assertEquals(Set.of(new Ample.OrphanedCompaction(cid1, tableId, "td1"),
-        new Ample.OrphanedCompaction(cid2, tableId, "td1"),
-        new Ample.OrphanedCompaction(cid3, tableId, "td1")), orphanedCompactionSet);
+    assertEquals(Set.of(
+        new Ample.OrphanedCompaction(cid1, tableId, cm1.getOutputFile().getNormalizedPathStr()),
+        new Ample.OrphanedCompaction(cid2, tableId, cm2.getOutputFile().getNormalizedPathStr()),
+        new Ample.OrphanedCompaction(cid3, tableId, cm3.getOutputFile().getNormalizedPathStr())),
+        orphanedCompactionSet);
   }
 
   @Test
