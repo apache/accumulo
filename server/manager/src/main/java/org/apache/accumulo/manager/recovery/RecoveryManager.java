@@ -46,7 +46,6 @@ import org.apache.accumulo.manager.Manager;
 import org.apache.accumulo.server.fs.VolumeUtil;
 import org.apache.accumulo.server.log.LogSortInformation;
 import org.apache.accumulo.server.log.SortedLogState;
-import org.apache.accumulo.server.manager.recovery.RecoveryPath;
 import org.apache.accumulo.server.zookeeper.DistributedWorkQueue;
 import org.apache.hadoop.fs.Path;
 import org.apache.zookeeper.KeeperException;
@@ -87,9 +86,11 @@ public class RecoveryManager {
 
   private class LogSortTask implements Runnable {
     private final LogEntry logEntry;
+    private final Path destination;
 
-    public LogSortTask(LogEntry logEntry) {
+    public LogSortTask(LogEntry logEntry, Path destination) {
       this.logEntry = logEntry;
+      this.destination = destination;
     }
 
     @Override
@@ -110,7 +111,7 @@ public class RecoveryManager {
           ThreadPools.watchNonCriticalScheduledTask(future);
           rescheduled = true;
         } else {
-          initiateSort(logEntry);
+          initiateSort(logEntry, destination);
         }
       } catch (FileNotFoundException e) {
         log.debug("Unable to initiate log sort for {}: {}", logEntry.getReference(), e);
@@ -127,12 +128,11 @@ public class RecoveryManager {
 
   }
 
-  private void initiateSort(LogEntry logEntry) throws KeeperException, InterruptedException {
+  private void initiateSort(LogEntry logEntry, Path destination)
+      throws KeeperException, InterruptedException {
     String sortId = logEntry.getUniqueID().toString();
-    String destination =
-        RecoveryPath.getRecoveryPath(logEntry, manager.getContext().getRecoveryDirs()).toString();
     String work = new LogSortInformation(logEntry.getUniqueID(), logEntry.getProviderId(),
-        logEntry.getReference(), destination).serialize();
+        logEntry.getReference(), destination.toString()).serialize();
     new DistributedWorkQueue(Constants.ZRECOVERY, manager.getConfiguration(), manager)
         .addWork(sortId, work.getBytes(UTF_8));
 
@@ -198,8 +198,7 @@ public class RecoveryManager {
     UUID sortId = walog.getUniqueID();
     String sortIdString = sortId.toString();
     String filename = walog.getReference();
-    String dest =
-        RecoveryPath.getRecoveryPath(walog, manager.getContext().getRecoveryDirs()).toString();
+    Path dest = manager.getContext().getWalRecoveryPath().getRecoveryPath(sortId);
 
     boolean sortQueued;
     synchronized (this) {
@@ -238,7 +237,7 @@ public class RecoveryManager {
         log.info("Starting recovery of {} (in : {}s)", filename, (delay / 1000));
 
         ScheduledFuture<?> future =
-            executor.schedule(new LogSortTask(walog), delay, TimeUnit.MILLISECONDS);
+            executor.schedule(new LogSortTask(walog, dest), delay, TimeUnit.MILLISECONDS);
         ThreadPools.watchNonCriticalScheduledTask(future);
         closeTasksQueued.add(sortIdString);
         recoveryDelay.put(sortIdString, delay);

@@ -23,6 +23,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 import org.apache.accumulo.core.client.Durability;
 import org.apache.accumulo.core.spi.common.ServiceEnvironment;
@@ -41,8 +42,8 @@ import org.apache.accumulo.core.spi.common.ServiceEnvironment;
  *
  * <p>
  * WAL references are opaque provider-owned strings. A reference must be stable for the lifetime of
- * the WAL and contain the UUID passed to {@link #create(UUID)}. Accumulo stores the reference and
- * passes it back to this provider; Accumulo does not interpret it as a path.
+ * the WAL. Accumulo stores the reference separately from the UUID passed to {@link #create(UUID)}
+ * and passes the reference back to this provider without interpreting it.
  *
  * @since 4.0.0
  */
@@ -152,6 +153,9 @@ public interface WalProvider {
   /** Regular expression for valid provider IDs. */
   String PROVIDER_ID_REGEX = "[A-Za-z0-9]++(?:\\z|\\.[A-Za-z0-9]++)";
 
+  /** Precompiled pattern for valid provider IDs. */
+  Pattern PROVIDER_ID_PATTERN = Pattern.compile(PROVIDER_ID_REGEX);
+
   /**
    * Returns a Metrics object
    *
@@ -191,9 +195,9 @@ public interface WalProvider {
   long prepareForRecovery(String reference) throws IOException;
 
   /**
-   * Creates a new exclusive WAL for the given UUID. The returned reference must be unique and
-   * contain the supplied UUID. The writer must preserve every byte written to its output stream in
-   * order.
+   * Creates a new exclusive WAL for the given UUID. The returned reference must be non-blank and
+   * unique within this provider. The writer must preserve every byte written to its output stream
+   * in order.
    *
    * @param id globally unique identifier for the WAL
    * @return a new writer whose reference can later be passed to {@link #open(String)} and

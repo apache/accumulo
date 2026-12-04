@@ -70,7 +70,6 @@ import org.apache.accumulo.core.metadata.schema.TabletMetadata;
 import org.apache.accumulo.core.metadata.schema.TabletOperationId;
 import org.apache.accumulo.core.metadata.schema.TabletOperationType;
 import org.apache.accumulo.core.metadata.schema.TabletsMetadata;
-import org.apache.accumulo.core.tabletserver.log.LogEntry;
 import org.apache.accumulo.core.util.Pair;
 import org.apache.accumulo.core.util.time.SteadyTime;
 import org.apache.accumulo.manager.merge.FindMergeableRangeTask.UnmergeableReason;
@@ -89,10 +88,10 @@ import org.apache.accumulo.manager.tableOps.split.FindSplits;
 import org.apache.accumulo.manager.tableOps.split.PreSplit;
 import org.apache.accumulo.manager.tableOps.split.SplitInfo;
 import org.apache.accumulo.server.ServerContext;
-import org.apache.accumulo.server.log.DfsWalProvider;
 import org.apache.accumulo.test.LargeSplitRowIT;
 import org.apache.accumulo.test.ample.metadata.TestAmple;
 import org.apache.accumulo.test.ample.metadata.TestAmple.TestServerAmpleImpl;
+import org.apache.accumulo.test.functional.FunctionalTestUtils;
 import org.apache.accumulo.test.harness.SharedMiniClusterBase;
 import org.apache.hadoop.io.Text;
 import org.junit.jupiter.api.AfterAll;
@@ -103,7 +102,6 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import com.google.common.collect.Sets;
-import com.google.common.net.HostAndPort;
 
 public class ManagerRepoIT_SimpleSuite extends SharedMiniClusterBase {
 
@@ -161,10 +159,8 @@ public class ManagerRepoIT_SimpleSuite extends SharedMiniClusterBase {
 
       // Write a WAL to the test metadata and then re-run the repo to check for an error
       try (TabletsMutator tm = testAmple.mutateTablets()) {
-        tm.mutateTablet(extent)
-            .putWal(LogEntry.forServer(DfsWalProvider.PROVIDER_ID,
-                getCluster().getConfig().getAccumuloDir().toPath().toUri().toString(),
-                HostAndPort.fromParts("tserver", 8080)))
+        tm.mutateTablet(extent).putWal(FunctionalTestUtils
+            .newDfsWalEntry(getCluster().getConfig().getAccumuloDir().toPath().toUri().toString()))
             .mutate();
       }
 

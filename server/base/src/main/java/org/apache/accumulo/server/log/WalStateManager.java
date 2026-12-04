@@ -26,9 +26,9 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Map.Entry;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 import org.apache.accumulo.core.fate.zookeeper.ZooReaderWriter;
 import org.apache.accumulo.core.fate.zookeeper.ZooUtil.NodeExistsPolicy;
@@ -36,7 +36,6 @@ import org.apache.accumulo.core.fate.zookeeper.ZooUtil.NodeMissingPolicy;
 import org.apache.accumulo.core.metadata.TServerInstance;
 import org.apache.accumulo.core.tabletserver.log.LogEntry;
 import org.apache.accumulo.server.ServerContext;
-import org.apache.hadoop.fs.Path;
 import org.apache.zookeeper.KeeperException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -94,10 +93,6 @@ public class WalStateManager {
   }
 
   public record WalStatePath(WalState state, String providerId, String reference, UUID uniqueId) {
-    public WalStatePath(WalState state, String providerId, Path path) {
-      this(state, providerId, path.toString(),
-          LogEntry.fromPath(providerId, path.toString()).getUniqueID());
-    }
   }
 
   private final ZooReaderWriter zoo;
@@ -168,14 +163,16 @@ public class WalStateManager {
 
   public void closeWal(TServerInstance tsi, LogEntry entry) throws WalMarkerException {
     try {
-      state(tsi, entry.getUniqueID());
-    } catch (WalMarkerException e) {
-      if (e.getCause() instanceof KeeperException.NoNodeException) {
-        return;
+      zoo.overwritePersistentData(root() + "/" + tsi + "/" + entry.getUniqueID(),
+          serialize(WalState.CLOSED, entry), -1);
+    } catch (KeeperException.NoNodeException e) {
+      // GC already removed the marker. Do not recreate it.
+    } catch (KeeperException | InterruptedException e) {
+      if (e instanceof InterruptedException) {
+        Thread.currentThread().interrupt();
       }
-      throw e;
+      throw new WalMarkerException(e);
     }
-    updateState(tsi, entry, WalState.CLOSED);
   }
 
   public static byte[] serialize(WalState state, LogEntry entry) {
@@ -197,7 +194,7 @@ public class WalStateManager {
     if (!uuid.toString().equals(marker.uuid())) {
       throw new IllegalArgumentException("Malformed WAL UUID in marker: " + marker.uuid());
     }
-    LogEntry.fromReference(marker.providerId(), marker.reference(), uuid);
+    LogEntry.validateReference(marker.providerId(), marker.reference());
     return new WalStatePath(marker.state(), marker.providerId(), marker.reference(), uuid);
   }
 
@@ -232,8 +229,7 @@ public class WalStateManager {
           UUID walId = UUID.fromString(child);
           WalStatePath parts = parse(zdata, walId);
           if (parts.state() != WalState.UNREFERENCED) {
-            result.add(LogEntry.fromReference(parts.providerId(), parts.reference(), walId,
-                tsi.getHostAndPort()));
+            result.add(LogEntry.fromReference(parts.providerId(), parts.reference(), walId));
           }
         }
       }
@@ -289,21 +285,35 @@ public class WalStateManager {
    * @return the state and path for all WAL markers.
    */
   public Set<WalStatePath> getAllState() throws WalMarkerException {
-    Map<TServerInstance,List<UUID>> markers = getAllMarkers();
-    Set<WalStatePath> result = new HashSet<>(markers.size());
-    for (Entry<TServerInstance,List<UUID>> entry : markers.entrySet()) {
-      for (UUID id : entry.getValue()) {
-        // WAL markers can be deleted while reading them.
+    Set<WalStatePath> result = new HashSet<>();
+    forEachState(result::add);
+    return result;
+  }
+
+  /** Visits existing markers without retaining all WAL IDs or states. */
+  public void forEachState(Consumer<WalStatePath> consumer) throws WalMarkerException {
+    try {
+      String path = root();
+      for (String server : zoo.getChildren(path)) {
+        String serverPath = path + "/" + server;
         try {
-          result.add(state(entry.getKey(), id));
-        } catch (WalMarkerException e) {
-          if (!(e.getCause() instanceof KeeperException.NoNodeException)) {
-            throw e;
+          for (String child : zoo.getChildren(serverPath)) {
+            try {
+              consumer.accept(parse(zoo.getData(serverPath + "/" + child), UUID.fromString(child)));
+            } catch (KeeperException.NoNodeException e) {
+              // GC removed the marker after the children were listed.
+            }
           }
+        } catch (KeeperException.NoNodeException e) {
+          // GC removed the server after the children were listed.
         }
       }
+    } catch (KeeperException | InterruptedException e) {
+      if (e instanceof InterruptedException) {
+        Thread.currentThread().interrupt();
+      }
+      throw new WalMarkerException(e);
     }
-    return result;
   }
 
   // garbage collector knows it's safe to remove the marker for a closed log

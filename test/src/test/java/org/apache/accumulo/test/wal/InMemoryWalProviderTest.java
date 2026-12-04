@@ -46,9 +46,11 @@ class InMemoryWalProviderTest {
       WalProvider.Writer writer = writerProvider.create(id);
       String reference = writer.getReference();
 
-      assertEquals("memwal:wal?uuid=" + id + "&store="
-          + store.getProviderOptions().get(InMemoryWalProvider.PORT_OPTION)
-          + "&opaque=a%2Fb%2Cc%7Cd", reference);
+      assertFalse(reference.contains(id.toString()));
+      assertTrue(reference.startsWith("memwal:wal?key="));
+      assertTrue(reference
+          .endsWith("&store=" + store.getProviderOptions().get(InMemoryWalProvider.PORT_OPTION)
+              + "&opaque=a%2Fb%2Cc%7Cd"));
       assertTrue(readerProvider.exists(reference));
 
       writer.getOutputStream().write("header-and-synced-data".getBytes(UTF_8));

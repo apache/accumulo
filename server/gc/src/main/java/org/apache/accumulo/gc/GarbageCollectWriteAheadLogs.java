@@ -56,7 +56,6 @@ import org.apache.accumulo.core.trace.TraceUtil;
 import org.apache.accumulo.core.util.threads.ThreadPools;
 import org.apache.accumulo.server.ServerContext;
 import org.apache.accumulo.server.fs.VolumeManager;
-import org.apache.accumulo.server.log.DfsWalProvider;
 import org.apache.accumulo.server.log.WalStateManager;
 import org.apache.accumulo.server.log.WalStateManager.WalMarkerException;
 import org.apache.accumulo.server.log.WalStateManager.WalState;
@@ -265,36 +264,30 @@ public class GarbageCollectWriteAheadLogs {
 
     final ExecutorService deleteThreadPool = ThreadPools.getServerThreadPools()
         .createExecutorService(context.getConfiguration(), Property.GC_DELETE_WAL_THREADS);
-    final Map<String,Future<?>> futures = new HashMap<>(collection.size());
+    final Map<WalStatePath,Future<?>> futures = new HashMap<>(collection.size());
     final AtomicLong counter = new AtomicLong();
 
     try {
       for (WalStatePath stateFile : collection) {
         String reference = stateFile.reference();
-        if (stateFile.providerId().equals(DfsWalProvider.PROVIDER_ID)) {
-          Path path = new Path(reference);
-          futures.put(reference, removeFile(deleteThreadPool, path, counter,
-              "Removing " + stateFile.state() + " WAL " + reference));
-        } else {
-          futures.put(reference, deleteThreadPool.submit(() -> {
-            try {
-              log.debug("Removing {} WAL {} using provider {}", stateFile.state(), reference,
-                  stateFile.providerId());
-              context.getWalProviderRegistry().get(stateFile.providerId()).delete(reference);
-              counter.incrementAndGet();
-            } catch (FileNotFoundException e) {
-              // ignored
-            } catch (IOException e) {
-              log.error("Unable to delete {} WAL {}", stateFile.providerId(), reference, e);
-            }
-          }));
-        }
+        futures.put(stateFile, deleteThreadPool.submit(() -> {
+          try {
+            log.debug("Removing {} WAL {} using provider {}", stateFile.state(), reference,
+                stateFile.providerId());
+            context.getWalProviderRegistry().get(stateFile.providerId()).delete(reference);
+            counter.incrementAndGet();
+          } catch (FileNotFoundException e) {
+            // ignored
+          } catch (IOException e) {
+            log.error("Unable to delete {} WAL {}", stateFile.providerId(), reference, e);
+          }
+        }));
       }
 
       while (!futures.isEmpty()) {
-        Iterator<Entry<String,Future<?>>> iter = futures.entrySet().iterator();
+        Iterator<Entry<WalStatePath,Future<?>>> iter = futures.entrySet().iterator();
         while (iter.hasNext()) {
-          Entry<String,Future<?>> f = iter.next();
+          Entry<WalStatePath,Future<?>> f = iter.next();
           if (f.getValue().isDone()) {
             try {
               iter.remove();

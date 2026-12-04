@@ -282,7 +282,7 @@ public class TabletServerLogger {
 
         try {
           alog = DfsLogger.createNew(tserver.getContext(), syncCounter, flushCounter,
-              walSlowSyncCounter, walWriteFailureCounter, tserver.getAdvertiseAddress(),
+              walSlowSyncCounter, walWriteFailureCounter,
               tserver.getContext().getWalProviderRegistry().getCurrent());
         } catch (IOException | RuntimeException e) {
           log.error("Failed to open WAL", e);
@@ -518,8 +518,9 @@ public class TabletServerLogger {
     for (var logEntry : walogs) {
       var sortedLog = sortedLogCache.get(logEntry, le1 -> {
         try {
-          return ResolvedSortedLog.resolve(le1, tserver.getVolumeManager(),
-              tserver.getContext().getRecoveryDirs());
+          return ResolvedSortedLog.resolve(le1,
+              tserver.getContext().getWalRecoveryPath().getRecoveryPath(le1.getUniqueID()),
+              tserver.getVolumeManager());
         } catch (IOException e) {
           throw new UncheckedIOException(e);
         }

@@ -39,10 +39,10 @@ import org.apache.accumulo.core.spi.wal.WalProvider;
  * allowing the cluster's separate server processes to share them. Start the store before starting
  * the cluster and pass {@link InMemoryWalStore#getProviderOptions()} as this provider's options.
  * References use an opaque, non-hierarchical URI to verify that Accumulo does not interpret
- * provider references as Hadoop paths. The WAL bytes themselves remain in the in-memory store.
- * Writes are buffered in the provider process and sent to the store on {@code sync} or
- * {@code close}; therefore synced bytes remain available for recovery after a TabletServer process
- * exits, while unsynced bytes may be lost with that process.
+ * provider references as Hadoop paths or require them to contain the WAL UUID. The WAL bytes
+ * themselves remain in the in-memory store. Writes are buffered in the provider process and sent to
+ * the store on {@code sync} or {@code close}; therefore synced bytes remain available for recovery
+ * after a TabletServer process exits, while unsynced bytes may be lost with that process.
  */
 public class InMemoryWalProvider implements WalProvider {
 
@@ -50,7 +50,7 @@ public class InMemoryWalProvider implements WalProvider {
   public static final String HOST_OPTION = "host";
   public static final String PORT_OPTION = "port";
   private static final String SCHEME = "memwal";
-  private static final String REFERENCE_PREFIX = "memwal:wal?uuid=";
+  private static final String REFERENCE_PREFIX = "memwal:wal?key=";
   private static final String OPAQUE_SUFFIX = "&opaque=a%2Fb%2Cc%7Cd";
 
   private final AtomicLong creates = new AtomicLong(0);
@@ -131,7 +131,7 @@ public class InMemoryWalProvider implements WalProvider {
   public Writer create(UUID id) throws IOException {
     requireInitialized();
     creates.incrementAndGet();
-    String reference = REFERENCE_PREFIX + id + "&store=" + port + OPAQUE_SUFFIX;
+    String reference = REFERENCE_PREFIX + UUID.randomUUID() + "&store=" + port + OPAQUE_SUFFIX;
     validateReference(reference);
     try (var socket = InMemoryWalStore.connect(host, port);
         var output = new DataOutputStream(socket.getOutputStream());
@@ -205,14 +205,14 @@ public class InMemoryWalProvider implements WalProvider {
       if (!reference.startsWith(REFERENCE_PREFIX)) {
         throw new IOException("Invalid in-memory WAL reference: " + reference);
       }
-      int uuidEnd = reference.indexOf("&store=", REFERENCE_PREFIX.length());
-      if (uuidEnd < 0) {
+      int keyEnd = reference.indexOf("&store=", REFERENCE_PREFIX.length());
+      if (keyEnd < 0) {
         throw new IOException("Invalid in-memory WAL reference: " + reference);
       }
-      String uuidText = reference.substring(REFERENCE_PREFIX.length(), uuidEnd);
-      UUID id = UUID.fromString(uuidText);
-      String expectedReference = REFERENCE_PREFIX + id + "&store=" + port + OPAQUE_SUFFIX;
-      if (!id.toString().equals(uuidText) || !expectedReference.equals(reference)) {
+      String key = reference.substring(REFERENCE_PREFIX.length(), keyEnd);
+      String expectedReference =
+          REFERENCE_PREFIX + UUID.fromString(key) + "&store=" + port + OPAQUE_SUFFIX;
+      if (!expectedReference.equals(reference)) {
         throw new IOException("Invalid in-memory WAL reference: " + reference);
       }
       java.net.URI uri = new java.net.URI(reference);

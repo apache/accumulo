@@ -20,12 +20,8 @@ package org.apache.accumulo.server.manager.recovery;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 
-import java.util.ArrayList;
 import java.util.Collection;
-import java.util.Comparator;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Set;
+import java.util.LinkedHashMap;
 import java.util.UUID;
 
 import org.apache.accumulo.core.tabletserver.log.LogEntry;
@@ -33,7 +29,28 @@ import org.apache.hadoop.fs.Path;
 
 import com.google.common.hash.Hashing;
 
-public class RecoveryPath {
+public final class RecoveryPath {
+
+  private record Directory(Path path, String name, byte[] encoded) {
+    Directory(Path path, String name) {
+      this(path, name, name.getBytes(UTF_8));
+    }
+  }
+
+  private final Directory[] directories;
+
+  public RecoveryPath(Collection<String> recoveryDirectories) {
+    var normalized = new LinkedHashMap<String,Directory>();
+    for (String directory : recoveryDirectories) {
+      Path path = new Path(directory);
+      String name = path.toString();
+      normalized.computeIfAbsent(name, key -> new Directory(path, key));
+    }
+    if (normalized.isEmpty()) {
+      throw new IllegalArgumentException("No recovery directories are configured");
+    }
+    directories = normalized.values().toArray(Directory[]::new);
+  }
 
   /** Derive the recovery path using the WAL UUID and configured recovery directories. */
   public static Path getRecoveryPath(LogEntry logEntry, Collection<String> recoveryDirectories) {
@@ -41,40 +58,41 @@ public class RecoveryPath {
   }
 
   public static Path getRecoveryPath(UUID walId, Collection<String> recoveryDirectories) {
-    return new Path(chooseRecoveryVolume(walId, recoveryDirectories), walId.toString());
+    return new RecoveryPath(recoveryDirectories).getRecoveryPath(walId);
+  }
+
+  public Path getRecoveryPath(UUID walId) {
+    String id = walId.toString();
+    return new Path(chooseRecoveryVolume(id), id);
   }
 
   /**
    * Selects the recovery directory with the highest stable rendezvous hash score for this WAL.
    *
    * <p>
-   * Sorting the normalized directory strings makes the choice independent of collection iteration
-   * order. The UUID makes assignments appear random and distribute WALs across configured volumes.
+   * Lexical tie-breaking preserves the original sorted iteration's choice without sorting.
    */
   public static Path chooseRecoveryVolume(UUID walId, Collection<String> recoveryDirectories) {
-    Set<String> uniqueDirectories = new HashSet<>();
-    for (String directory : recoveryDirectories) {
-      uniqueDirectories.add(new Path(directory).toString());
-    }
-    if (uniqueDirectories.isEmpty()) {
-      throw new IllegalArgumentException("No recovery directories are configured");
-    }
+    return new RecoveryPath(recoveryDirectories).chooseRecoveryVolume(walId.toString());
+  }
 
-    List<String> directories = new ArrayList<>(uniqueDirectories);
-    directories.sort(Comparator.naturalOrder());
-
-    // TODO: Replace rendezvous hashing with a configurable volume chooser for WAL sorting.
-    String selectedDirectory = null;
+  private Path chooseRecoveryVolume(String id) {
+    if (directories.length == 1) {
+      return directories[0].path();
+    }
+    byte[] idBytes = id.getBytes(UTF_8);
+    Directory selectedDirectory = null;
     long selectedScore = 0;
-    for (String directory : directories) {
-      long score =
-          Hashing.murmur3_128().hashString(walId.toString() + "\u0000" + directory, UTF_8).asLong();
-      if (selectedDirectory == null || Long.compareUnsigned(score, selectedScore) > 0) {
+    for (Directory directory : directories) {
+      long score = Hashing.murmur3_128().newHasher(idBytes.length + 1 + directory.encoded().length)
+          .putBytes(idBytes).putByte((byte) 0).putBytes(directory.encoded()).hash().asLong();
+      if (selectedDirectory == null || Long.compareUnsigned(score, selectedScore) > 0
+          || (score == selectedScore && directory.name().compareTo(selectedDirectory.name()) < 0)) {
         selectedDirectory = directory;
         selectedScore = score;
       }
     }
-    return new Path(selectedDirectory);
+    return selectedDirectory.path();
   }
 
 }

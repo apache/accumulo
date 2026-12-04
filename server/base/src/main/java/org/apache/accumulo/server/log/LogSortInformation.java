@@ -39,8 +39,8 @@ public record LogSortInformation(UUID sortId, String providerId, String source,
     requireNonNull(providerId, "providerId is null");
     requireNonNull(source, "source is null");
     requireNonNull(destination, "destination is null");
-    checkArgument(providerId.matches(WalProvider.PROVIDER_ID_REGEX), "Invalid WAL provider ID: %s",
-        providerId);
+    checkArgument(WalProvider.PROVIDER_ID_PATTERN.matcher(providerId).matches(),
+        "Invalid WAL provider ID: %s", providerId);
     checkArgument(!source.isBlank() && !destination.isBlank(),
         "Recovery source and destination must not be blank");
   }

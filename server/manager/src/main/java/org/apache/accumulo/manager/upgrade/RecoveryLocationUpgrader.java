@@ -29,7 +29,6 @@ import java.util.UUID;
 import org.apache.accumulo.server.fs.VolumeManager;
 import org.apache.accumulo.server.fs.VolumeManager.FileType;
 import org.apache.accumulo.server.fs.VolumeUtil;
-import org.apache.accumulo.server.log.LogSortInformation;
 import org.apache.accumulo.server.log.SortedLogState;
 import org.apache.accumulo.server.manager.recovery.RecoveryPath;
 import org.apache.hadoop.fs.FileStatus;
@@ -40,16 +39,20 @@ import org.apache.hadoop.fs.Path;
 class RecoveryLocationUpgrader {
   private final VolumeManager fs;
   private final Set<String> recoveryDirs;
+  private final RecoveryPath recoveryPath;
   private final Map<Path,Path> replacements;
 
   RecoveryLocationUpgrader(VolumeManager fs, Set<String> recoveryDirs,
       Map<Path,Path> replacements) {
     this.fs = fs;
     this.recoveryDirs = recoveryDirs;
+    this.recoveryPath = new RecoveryPath(recoveryDirs);
     this.replacements = replacements;
   }
 
   void migrateCompletedSorts() throws IOException {
+    // Legacy sort destinations were in recovery/ on the WAL's effective volume. Include both
+    // sides of replacements to find sorts written before or after a volume switch.
     Set<Path> oldDirs = new HashSet<>();
     for (String dir : recoveryDirs) {
       oldDirs.add(new Path(dir));
@@ -74,30 +77,14 @@ class RecoveryLocationUpgrader {
           continue;
         }
         if (id.toString().equals(source.getName())) {
-          migrateSort(source, RecoveryPath.getRecoveryPath(id, recoveryDirs));
+          migrateSort(source, recoveryPath.getRecoveryPath(id));
         }
       }
     }
   }
 
-  LogSortInformation retarget(LogSortInformation work) throws IOException {
-    Path destination = RecoveryPath.getRecoveryPath(work.sortId(), recoveryDirs);
-    Path oldDestination = new Path(work.destination());
-    migrateSort(oldDestination, destination);
-    Path switchedDestination =
-        VolumeUtil.switchVolume(oldDestination, FileType.RECOVERY, replacements);
-    if (switchedDestination != null) {
-      migrateSort(switchedDestination, destination);
-    }
-    Path source = effectiveWalPath(new Path(work.source()));
-    ensureRecoverable(source, destination);
-    return new LogSortInformation(work.sortId(), work.providerId(), source.toString(),
-        destination.toString());
-  }
-
-  void ensureRecoverable(String reference, UUID id) throws IOException {
-    ensureRecoverable(effectiveWalPath(new Path(reference)),
-        RecoveryPath.getRecoveryPath(id, recoveryDirs));
+  void ensureRecoverable(Path rawWal, UUID id) throws IOException {
+    ensureRecoverable(effectiveWalPath(rawWal), recoveryPath.getRecoveryPath(id));
   }
 
   private Path effectiveWalPath(Path source) {
@@ -118,7 +105,7 @@ class RecoveryLocationUpgrader {
   }
 
   private boolean finished(Path path) throws IOException {
-    return fs.exists(SortedLogState.getFinishedMarkerPath(path.toString()));
+    return fs.exists(SortedLogState.getFinishedMarkerPath(path));
   }
 
   private void migrateSort(Path source, Path destination) throws IOException {

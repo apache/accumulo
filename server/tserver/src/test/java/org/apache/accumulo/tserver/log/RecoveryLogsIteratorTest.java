@@ -44,7 +44,6 @@ import org.apache.accumulo.core.conf.DefaultConfiguration;
 import org.apache.accumulo.core.data.TableId;
 import org.apache.accumulo.core.dataImpl.KeyExtent;
 import org.apache.accumulo.core.spi.crypto.GenericCryptoServiceFactory;
-import org.apache.accumulo.core.tabletserver.log.LogEntry;
 import org.apache.accumulo.core.util.Pair;
 import org.apache.accumulo.server.ServerContext;
 import org.apache.accumulo.server.fs.VolumeManager;
@@ -186,8 +185,8 @@ public class RecoveryLogsIteratorTest extends WithTestNames {
 
     assertThrows(IOException.class,
         () -> new RecoveryLogsIterator(context,
-            Collections.singletonList(ResolvedSortedLog.resolve(
-                LogEntry.fromPath(DfsWalProvider.PROVIDER_ID, destPath), new Path(destPath), fs)),
+            Collections.singletonList(ResolvedSortedLog
+                .resolve(DfsWalProvider.fromPath(new Path(destPath)), new Path(destPath), fs)),
             null, null, false),
         "Finish marker should not be found for a single file.");
   }
@@ -268,7 +267,7 @@ public class RecoveryLogsIteratorTest extends WithTestNames {
         ns.create(SortedLogState.getFinishedMarkerPath(destPath));
       }
 
-      var rsl = ResolvedSortedLog.resolve(LogEntry.fromPath(DfsWalProvider.PROVIDER_ID, origPath),
+      var rsl = ResolvedSortedLog.resolve(DfsWalProvider.fromPath(new Path(origPath)),
           new Path(destPath), fs);
       dirs.add(rsl);
     }

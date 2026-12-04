@@ -65,7 +65,7 @@ public class WalProviderRegistry implements MetricsProducer {
   private final WalProvider current;
 
   static void validateProviderId(String id, String className) {
-    if (id == null || !id.matches(WalProvider.PROVIDER_ID_REGEX)) {
+    if (id == null || !WalProvider.PROVIDER_ID_PATTERN.matcher(id).matches()) {
       throw new IllegalArgumentException("Invalid WAL provider ID '" + id + "' from " + className
           + "; IDs must match " + WalProvider.PROVIDER_ID_REGEX);
     }

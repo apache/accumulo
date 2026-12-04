@@ -62,6 +62,7 @@ import java.util.stream.Collectors;
 
 import org.apache.accumulo.core.Constants;
 import org.apache.accumulo.core.cli.ServerOpts;
+import org.apache.accumulo.core.client.TableNotFoundException;
 import org.apache.accumulo.core.client.admin.CompactionConfig;
 import org.apache.accumulo.core.client.admin.servers.ServerId;
 import org.apache.accumulo.core.client.admin.servers.ServerId.Type;
@@ -104,9 +105,12 @@ import org.apache.accumulo.core.manager.thrift.TabletServerStatus;
 import org.apache.accumulo.core.metadata.SystemTables;
 import org.apache.accumulo.core.metadata.TServerInstance;
 import org.apache.accumulo.core.metadata.schema.Ample.DataLevel;
-import org.apache.accumulo.core.metadata.schema.TabletMetadata;
+import org.apache.accumulo.core.metadata.schema.MetadataSchema.TabletsSection;
+import org.apache.accumulo.core.metadata.schema.MetadataSchema.TabletsSection.LogColumnFamily;
+import org.apache.accumulo.core.metadata.schema.RootTabletMetadata;
 import org.apache.accumulo.core.metrics.MetricsInfo;
 import org.apache.accumulo.core.metrics.MetricsProducer;
+import org.apache.accumulo.core.security.Authorizations;
 import org.apache.accumulo.core.tabletserver.log.LogEntry;
 import org.apache.accumulo.core.trace.TraceUtil;
 import org.apache.accumulo.core.util.Retry;
@@ -138,7 +142,6 @@ import org.apache.accumulo.server.compaction.CompactionConfigStorage;
 import org.apache.accumulo.server.fs.VolumeManager;
 import org.apache.accumulo.server.log.WalProviderRegistry;
 import org.apache.accumulo.server.log.WalStateManager;
-import org.apache.accumulo.server.log.WalStateManager.WalStatePath;
 import org.apache.accumulo.server.manager.LiveTServerSet;
 import org.apache.accumulo.server.manager.LiveTServerSet.LiveTServersSnapshot;
 import org.apache.accumulo.server.manager.LiveTServerSet.TServerConnection;
@@ -928,22 +931,29 @@ public class Manager extends AbstractServer
 
   private void validateWalProviderReferences() {
     getBalanceManager().waitForBalance(EnumSet.of(DataLevel.ROOT, DataLevel.METADATA));
-    WalProviderRegistry registry = getContext().getWalProviderRegistry();
+    var context = getContext();
+    WalProviderRegistry registry = context.getWalProviderRegistry();
     Set<String> referencedIds = new HashSet<>();
-    for (DataLevel level : DataLevel.values()) {
-      try (var tablets = getContext().getAmple().readTablets().forLevel(level)
-          .fetch(TabletMetadata.ColumnType.LOGS).build()) {
-        for (TabletMetadata tablet : tablets) {
-          for (LogEntry entry : tablet.getLogs()) {
-            referencedIds.add(entry.getProviderId());
-          }
+    var rootEntries = RootTabletMetadata.read(context).getKeyValues().iterator();
+    while (rootEntries.hasNext()) {
+      var key = rootEntries.next().getKey();
+      if (key.compareColumnFamily(LogColumnFamily.NAME) == 0) {
+        referencedIds.add(LogEntry.getProviderIdFromMetadata(key));
+      }
+    }
+    for (DataLevel level : List.of(DataLevel.METADATA, DataLevel.USER)) {
+      try (var scanner = context.createScanner(level.metaTable(), Authorizations.EMPTY)) {
+        scanner.setRange(TabletsSection.getRange());
+        scanner.fetchColumnFamily(LogColumnFamily.NAME);
+        for (var entry : scanner) {
+          referencedIds.add(LogEntry.getProviderIdFromMetadata(entry.getKey()));
         }
+      } catch (TableNotFoundException e) {
+        throw new IllegalStateException("Unable to audit WAL providers in " + level.metaTable(), e);
       }
     }
     try {
-      for (WalStatePath state : new WalStateManager(getContext()).getAllState()) {
-        referencedIds.add(state.providerId());
-      }
+      new WalStateManager(context).forEachState(state -> referencedIds.add(state.providerId()));
     } catch (WalStateManager.WalMarkerException e) {
       throw new IllegalStateException("Unable to audit WAL provider markers", e);
     }

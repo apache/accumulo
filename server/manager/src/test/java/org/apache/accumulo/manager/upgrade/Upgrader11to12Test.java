@@ -89,7 +89,6 @@ import org.apache.accumulo.server.conf.store.impl.ZooPropStore;
 import org.apache.accumulo.server.fs.VolumeManager;
 import org.apache.accumulo.server.log.DfsWalProvider;
 import org.apache.accumulo.server.log.HadoopLogCloser;
-import org.apache.accumulo.server.log.LogSortInformation;
 import org.apache.accumulo.server.log.NoOpLogCloser;
 import org.apache.accumulo.server.log.WalStateManager;
 import org.apache.accumulo.server.log.WalStateManager.WalState;
@@ -104,8 +103,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-
-import com.google.common.net.HostAndPort;
 
 public class Upgrader11to12Test extends WithTestNames {
 
@@ -227,9 +224,7 @@ public class Upgrader11to12Test extends WithTestNames {
     assertEquals(2, updates.size());
     var added = updates.stream().filter(update -> !update.isDeleted()).findFirst().orElseThrow();
     var deleted = updates.stream().filter(ColumnUpdate::isDeleted).findFirst().orElseThrow();
-    String newQualifier =
-        LogEntry.fromPath(DfsWalProvider.PROVIDER_ID, path, HostAndPort.fromString("host:1234"))
-            .getColumnQualifier().toString();
+    String newQualifier = DfsWalProvider.fromPath(new Path(path)).getColumnQualifier().toString();
     assertEquals(newQualifier, new Text(added.getColumnQualifier()).toString());
     assertEquals("-/" + path, new Text(deleted.getColumnQualifier()).toString());
 
@@ -272,9 +267,9 @@ public class Upgrader11to12Test extends WithTestNames {
     String referencePrefix = "hdfs://nn/accumulo/wal/host+1234/";
     String oldData = "CLOSED," + referencePrefix + uuid;
     byte[] upgradedData = WalStateManager.serialize(WalState.CLOSED,
-        LogEntry.fromPath(DfsWalProvider.PROVIDER_ID, referencePrefix + uuid));
+        DfsWalProvider.fromPath(new Path(referencePrefix + uuid)));
     byte[] existingData = WalStateManager.serialize(WalState.OPEN,
-        LogEntry.fromPath(DfsWalProvider.PROVIDER_ID, referencePrefix + existingUuid));
+        DfsWalProvider.fromPath(new Path(referencePrefix + existingUuid)));
 
     expect(context.getZooSession()).andReturn(zk);
     expect(zk.asReaderWriter()).andReturn(zrw);
@@ -317,8 +312,8 @@ public class Upgrader11to12Test extends WithTestNames {
             .qualifier(oldQualifier).build();
         scanData.put(walKey, new Value("wal-value"));
         oldQualifiers.add(oldQualifier);
-        expectedQualifiers.add(LogEntry.fromPath(DfsWalProvider.PROVIDER_ID, existingWal.toString(),
-            HostAndPort.fromString("localhost:9997")).getColumnQualifier().toString());
+        expectedQualifiers
+            .add(DfsWalProvider.fromPath(existingWal).getColumnQualifier().toString());
       }
 
       ArrayList<Mutation> mutations = new ArrayList<>();
@@ -344,6 +339,33 @@ public class Upgrader11to12Test extends WithTestNames {
       assertEquals(oldQualifiers, deletedQualifiers);
       assertEquals(expectedQualifiers, addedQualifiers);
     }
+  }
+
+  @Test
+  void processReferencesQualifiesSharedWalOnce() throws Exception {
+    String suffix = "localhost+9997/" + UUID.randomUUID();
+    String relativePath = Constants.WAL_DIR + "/" + suffix;
+    Path qualifiedPath = new Path("hdfs://nn/accumulo", relativePath);
+    Volume volume = createMock(Volume.class);
+    FileSystem fs = createMock(FileSystem.class);
+    expect(volume.prefixChild(relativePath)).andReturn(qualifiedPath).once();
+    expect(volume.containsPath(qualifiedPath)).andReturn(true).once();
+    expect(volume.getFileSystem()).andReturn(fs).once();
+    expect(fs.exists(qualifiedPath)).andReturn(true).once();
+    replay(volume, fs);
+
+    var first = new Key("123", LogColumnFamily.STR_NAME, "-/" + suffix);
+    var second = new Key("456", LogColumnFamily.STR_NAME, "-/" + suffix);
+    var mutations = new ArrayList<Mutation>();
+    new Upgrader11to12().processReferences(mutations::add,
+        List.of(Map.entry(first, new Value()), Map.entry(second, new Value())), "accumulo.metadata",
+        List.of(volume));
+    assertEquals(2, mutations.size());
+    var newQualifier = DfsWalProvider.fromPath(qualifiedPath).getColumnQualifier();
+    for (Mutation mutation : mutations) {
+      assertEquals(newQualifier, new Text(mutation.getUpdates().get(0).getColumnQualifier()));
+    }
+    verify(volume, fs);
   }
 
   @Test
@@ -720,45 +742,27 @@ public class Upgrader11to12Test extends WithTestNames {
   }
 
   @Test
-  void testUpgradeRecoveryWork() throws Exception {
-    Upgrader11to12 upgrader = new Upgrader11to12();
+  void testClearRecoveryQueueCanRetryAfterPartialCleanup() throws Exception {
     ZooReaderWriter zrw = createStrictMock(ZooReaderWriter.class);
-    UUID sortId = UUID.randomUUID();
-    String childPath = Constants.ZRECOVERY + "/" + sortId;
-    String source = "hdfs://localhost:8020/accumulo/wal/server/old-name.wal";
-    String destination = "hdfs://localhost:8020/accumulo/recovery/sorted";
-    String oldPayload = source + "|" + destination;
-    var legacyWork =
-        new LogSortInformation(sortId, DfsWalProvider.PROVIDER_ID, source, destination);
-    var updatedWork = new LogSortInformation(sortId, DfsWalProvider.PROVIDER_ID, source,
-        "hdfs://other/accumulo/recovery/" + sortId);
-    String newPayload = updatedWork.serialize();
+    String first = UUID.randomUUID().toString();
+    String second = UUID.randomUUID().toString();
+    String firstPath = Constants.ZRECOVERY + "/" + first;
+    String secondPath = Constants.ZRECOVERY + "/" + second;
 
-    expect(zrw.getChildren(Constants.ZRECOVERY)).andReturn(List.of(sortId.toString(), "locks"));
-    expect(zrw.getData(childPath)).andReturn(oldPayload.getBytes(UTF_8));
-    expect(zrw.overwritePersistentData(eq(childPath), aryEq(newPayload.getBytes(UTF_8)), eq(-1)))
-        .andReturn(true);
+    expect(zrw.getChildren(Constants.ZRECOVERY)).andReturn(List.of("locks", first, second));
+    zrw.delete(firstPath);
+    zrw.delete(secondPath);
+    expectLastCall().andThrow(new KeeperException.ConnectionLossException());
+    expect(zrw.getChildren(Constants.ZRECOVERY)).andReturn(List.of("locks", second));
+    zrw.delete(secondPath);
+    expect(zrw.getChildren(Constants.ZRECOVERY)).andReturn(List.of("locks"));
 
     replay(zrw);
-    upgrader.upgradeRecoveryWork(zrw, work -> {
-      assertEquals(legacyWork, work);
-      return updatedWork;
-    });
+    assertThrows(KeeperException.ConnectionLossException.class,
+        () -> Upgrader11to12.clearRecoveryQueue(zrw));
+    Upgrader11to12.clearRecoveryQueue(zrw);
+    Upgrader11to12.clearRecoveryQueue(zrw);
     verify(zrw);
-  }
-
-  @Test
-  void testConvertRecoveryWorkIsIdempotent() {
-    UUID sortId = UUID.randomUUID();
-    String payload =
-        new LogSortInformation(sortId, DfsWalProvider.PROVIDER_ID, "source", "destination")
-            .serialize();
-
-    assertEquals(payload, Upgrader11to12.convertRecoveryWork(sortId.toString(), payload));
-    assertEquals(payload,
-        Upgrader11to12.convertRecoveryWork(sortId.toString(), sortId + "|source|destination"));
-    assertThrows(IllegalStateException.class,
-        () -> Upgrader11to12.convertRecoveryWork(UUID.randomUUID().toString(), payload));
   }
 
   @Test
@@ -908,34 +912,6 @@ public class Upgrader11to12Test extends WithTestNames {
   }
 
   @Test
-  void testMalformedRecoveryWork() {
-    String id = UUID.randomUUID().toString();
-    for (String payload : List.of("source", "|destination", "source|", id + "||source|destination",
-        id + "|bad-id|source|destination", id + "|accumulo.dfs||destination")) {
-      assertThrows(IllegalArgumentException.class,
-          () -> Upgrader11to12.convertRecoveryWork(id, payload), payload);
-    }
-  }
-
-  @Test
-  void testRecoveryWorkWriteFailure() throws Exception {
-    ZooReaderWriter zrw = createStrictMock(ZooReaderWriter.class);
-    String id = UUID.randomUUID().toString();
-    String path = Constants.ZRECOVERY + "/" + id;
-    expect(zrw.getChildren(Constants.ZRECOVERY)).andReturn(List.of(id));
-    expect(zrw.getData(path)).andReturn("source|destination".getBytes(UTF_8));
-    var work = new LogSortInformation(UUID.fromString(id), DfsWalProvider.PROVIDER_ID, "source",
-        "destination");
-    String upgradedPayload = work.serialize();
-    expect(zrw.overwritePersistentData(eq(path), aryEq(upgradedPayload.getBytes(UTF_8)), eq(-1)))
-        .andReturn(false);
-    replay(zrw);
-    assertThrows(IllegalStateException.class,
-        () -> new Upgrader11to12().upgradeRecoveryWork(zrw, item -> item));
-    verify(zrw);
-  }
-
-  @Test
   void testWalCloserConfigurationMigration() {
     String dfs = DfsWalProvider.class.getName();
     String custom = NoOpLogCloser.class.getName();
@@ -949,7 +925,8 @@ public class Upgrader11to12Test extends WithTestNames {
 
   @Test
   void testRootWalUpgradePersistsAndRetries() throws Exception {
-    String reference = "hdfs://nn/accumulo/wal/host+1234/" + UUID.randomUUID();
+    UUID walId = UUID.randomUUID();
+    String reference = "hdfs://nn/accumulo/wal/host+1234/" + walId;
     String legacy = "{\"version\":1,\"columnValues\":{\"log\":{\"-/" + reference + "\":\"\"}}}";
     ServerContext context = createMock(ServerContext.class);
     VolumeManager volumes = createMock(VolumeManager.class);
@@ -977,7 +954,8 @@ public class Upgrader11to12Test extends WithTestNames {
     var wal = LogEntry.fromMetaWalEntry(entry);
     assertEquals(DfsWalProvider.PROVIDER_ID, wal.getProviderId());
     assertEquals(reference, wal.getReference());
-    assertEquals(HostAndPort.fromString("host:1234"), wal.getTServerAddress());
+    assertEquals(walId, wal.getUniqueID());
+    assertFalse(wal.getColumnQualifier().toString().contains("tserverAddress"));
     verify(context, volumes, session, zoo);
   }
 

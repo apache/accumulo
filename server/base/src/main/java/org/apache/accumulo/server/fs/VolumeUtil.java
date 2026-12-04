@@ -109,11 +109,12 @@ public class VolumeUtil {
   }
 
   public static LogEntry switchVolume(LogEntry le, Map<Path,Path> replacements) {
-    if (!le.getProviderId().equals(DfsWalProvider.PROVIDER_ID)) {
+    if (replacements.isEmpty() || !le.getProviderId().equals(DfsWalProvider.PROVIDER_ID)) {
       return null;
     }
     Path switchedPath = switchVolume(new Path(le.getReference()), FileType.WAL, replacements);
-    return switchedPath == null ? null : LogEntry.withSwitchedVolume(le, switchedPath);
+    return switchedPath == null ? null
+        : LogEntry.fromReference(le.getProviderId(), switchedPath.toString(), le.getUniqueID());
   }
 
   public static boolean needsVolumeReplacement(final Map<Path,Path> replacements,

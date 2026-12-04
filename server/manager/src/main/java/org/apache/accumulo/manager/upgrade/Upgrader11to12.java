@@ -108,7 +108,6 @@ import org.apache.accumulo.server.init.FileSystemInitializer;
 import org.apache.accumulo.server.init.InitialConfiguration;
 import org.apache.accumulo.server.log.DfsWalProvider;
 import org.apache.accumulo.server.log.HadoopLogCloser;
-import org.apache.accumulo.server.log.LogSortInformation;
 import org.apache.accumulo.server.log.WalStateManager;
 import org.apache.accumulo.server.util.FindCompactionTmpFiles.DeleteStats;
 import org.apache.accumulo.server.util.PropUtil;
@@ -121,9 +120,10 @@ import org.checkerframework.checker.nullness.qual.NonNull;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Preconditions;
-import com.google.common.net.HostAndPort;
 import com.google.gson.JsonParser;
 
 //TODO when removing this class, also remove MetadataSchema.Upgrader11to12
@@ -255,9 +255,9 @@ public class Upgrader11to12 implements Upgrader {
     upgradeWalCloserConfiguration(context);
     LOG.info("Upgrading WAL markers in ZooKeeper");
     upgradeWalMarkers(context);
-    LOG.info("Migrating WAL recovery locations and updating queued work");
+    LOG.info("Migrating completed WAL sorts and clearing queued sort work");
     var recoveryMigration = recoveryLocationUpgrader(context);
-    updateRecoveryWork(context, recoveryMigration);
+    migrateRecoveryLocationsAndClearQueue(context, recoveryMigration);
     LOG.info("Removing ZTracer node");
     removeZTracersNode(context);
     LOG.info("Updating file references in root tablet");
@@ -327,70 +327,29 @@ public class Upgrader11to12 implements Upgrader {
         context.getVolumeReplacements());
   }
 
-  private void updateRecoveryWork(ServerContext context, RecoveryLocationUpgrader migration) {
+  private void migrateRecoveryLocationsAndClearQueue(ServerContext context,
+      RecoveryLocationUpgrader migration) {
     try {
       migration.migrateCompletedSorts();
-      upgradeRecoveryWork(context.getZooSession().asReaderWriter(), migration::retarget);
+      clearRecoveryQueue(context.getZooSession().asReaderWriter());
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
-      throw new IllegalStateException("Interrupted while updating recovery work payloads", e);
+      throw new IllegalStateException("Interrupted while upgrading WAL recovery", e);
     } catch (KeeperException | IOException e) {
-      throw new IllegalStateException("Could not migrate WAL recovery locations and queued work",
+      throw new IllegalStateException("Could not migrate WAL recovery locations or clear the queue",
           e);
     }
   }
 
-  @FunctionalInterface
-  interface RecoveryWorkMigration {
-    LogSortInformation retarget(LogSortInformation work) throws IOException;
-  }
-
   @VisibleForTesting
-  void upgradeRecoveryWork(ZooReaderWriter zrw, RecoveryWorkMigration migration)
-      throws KeeperException, InterruptedException, IOException {
+  static void clearRecoveryQueue(ZooReaderWriter zrw) throws KeeperException, InterruptedException {
+    // With workers stopped, pending sorts can be discarded. RecoveryManager will recreate
+    // any work still needed from the upgraded tablet metadata.
     for (String child : zrw.getChildren(Constants.ZRECOVERY)) {
-      if (child.equals("locks")) {
-        continue;
-      }
-
-      String childPath = Constants.ZRECOVERY + "/" + child;
-      String serialized = new String(zrw.getData(childPath), UTF_8);
-      var work = LogSortInformation.deserialize(convertRecoveryWork(child, serialized));
-      String updated = migration.retarget(work).serialize();
-      if (!serialized.equals(updated)
-          && !zrw.overwritePersistentData(childPath, updated.getBytes(UTF_8), -1)) {
-        throw new IllegalStateException("Could not update recovery work " + childPath);
+      if (!child.equals("locks")) {
+        zrw.delete(Constants.ZRECOVERY + "/" + child);
       }
     }
-  }
-
-  static String convertRecoveryWork(String child, String serialized) {
-    var sortId = UUID.fromString(child);
-    String[] parts = serialized.split("\\|", -1);
-
-    // This item may already have been converted if an earlier upgrade attempt failed partway
-    // through. Validate it and leave it unchanged so the operation is safe to retry.
-    if (parts.length == 4) {
-      LogSortInformation work = LogSortInformation.deserialize(serialized);
-      if (!work.sortId().equals(sortId)) {
-        throw new IllegalStateException("Recovery work ID does not match child " + child);
-      }
-      return serialized;
-    }
-
-    if (parts.length == 3) {
-      if (!sortId.equals(UUID.fromString(parts[0]))) {
-        throw new IllegalStateException("Recovery work ID does not match child " + child);
-      }
-      return new LogSortInformation(sortId, DfsWalProvider.PROVIDER_ID, parts[1], parts[2])
-          .serialize();
-    }
-
-    if (parts.length != 2) {
-      throw new IllegalArgumentException("Malformed legacy recovery work for " + child);
-    }
-    return new LogSortInformation(sortId, DfsWalProvider.PROVIDER_ID, parts[0], parts[1])
-        .serialize();
   }
 
   @Override
@@ -947,39 +906,31 @@ public class Upgrader11to12 implements Upgrader {
   }
 
   private static void upgradeWalEntry(Entry<Key,Value> entry, Mutation mutation,
-      Collection<Volume> volumes, RecoveryLocationUpgrader migration) throws IOException {
+      Collection<Volume> volumes, RecoveryLocationUpgrader migration, Cache<String,Text> converted)
+      throws IOException {
     Text qualifier = entry.getKey().getColumnQualifier();
     String qualifierString = qualifier.toString();
     if (!qualifierString.startsWith("-/")) {
       // This WAL qualifier may already have been converted if an earlier upgrade attempt failed
       // partway through. Validate it and leave it unchanged so the operation is safe to retry.
-      LogEntry.fromMetaWalEntry(entry);
+      LogEntry.getProviderIdFromMetadata(entry.getKey());
       return;
     }
-    Path walPath = new Path(qualifierString.substring(2));
-    HostAndPort tserverAddress = getLegacyTserverAddress(walPath);
-    if (walPath.toUri().getScheme() == null || !walPath.isAbsolute()) {
-      walPath = qualifyWalPath(walPath, volumes);
+    Text newQualifier = converted.getIfPresent(qualifierString);
+    if (newQualifier == null) {
+      Path walPath = new Path(qualifierString.substring(2));
+      if (walPath.toUri().getScheme() == null || !walPath.isAbsolute()) {
+        walPath = qualifyWalPath(walPath, volumes);
+      }
+      var wal = DfsWalProvider.fromPath(walPath);
+      if (migration != null) {
+        migration.ensureRecoverable(walPath, wal.getUniqueID());
+      }
+      newQualifier = wal.getColumnQualifier();
+      converted.put(qualifierString, newQualifier);
     }
-    var wal = LogEntry.fromPath(DfsWalProvider.PROVIDER_ID, walPath.toString(), tserverAddress);
-    if (migration != null) {
-      migration.ensureRecoverable(wal.getReference(), wal.getUniqueID());
-    }
-    wal.addToMutation(mutation);
+    mutation.at().family(LogColumnFamily.NAME).qualifier(newQualifier).put(new Value());
     mutation.at().family(LogColumnFamily.NAME).qualifier(qualifier).delete();
-  }
-
-  private static HostAndPort getLegacyTserverAddress(Path walPath) {
-    Path parent = walPath.getParent();
-    Preconditions.checkArgument(parent != null,
-        "Legacy WAL path must end with TabletServer and UUID: %s", walPath);
-    String encodedAddress = parent.getName();
-    Preconditions.checkArgument(encodedAddress.contains("+"),
-        "Legacy WAL path is missing its TabletServer address: %s", walPath);
-    HostAndPort address = HostAndPort.fromString(encodedAddress.replace('+', ':'));
-    Preconditions.checkArgument(address.hasPort(),
-        "Legacy WAL path has an invalid TabletServer address: %s", walPath);
-    return address;
   }
 
   private static Path qualifyWalPath(Path walPath, Collection<Volume> volumes) throws IOException {
@@ -1026,6 +977,7 @@ public class Upgrader11to12 implements Upgrader {
   private void processReferences(MutationWriter batchWriter, Iterable<Map.Entry<Key,Value>> scanner,
       String tableName, Collection<Volume> volumes, RecoveryLocationUpgrader migration) {
     try {
+      Cache<String,Text> converted = Caffeine.newBuilder().maximumSize(4096).build();
       Mutation update = null;
       for (Map.Entry<Key,Value> entry : scanner) {
         Key key = entry.getKey();
@@ -1051,7 +1003,7 @@ public class Upgrader11to12 implements Upgrader {
           upgradeDataFileCF(key, value, update);
         } else if (family.equals(LogColumnFamily.NAME)) {
           try {
-            upgradeWalEntry(entry, update, volumes, migration);
+            upgradeWalEntry(entry, update, volumes, migration, converted);
           } catch (IllegalArgumentException | IOException e) {
             throw new IllegalStateException("Invalid WAL reference in " + tableName + " tablet "
                 + key.getRow() + ": " + key.getColumnQualifier(), e);
@@ -1091,7 +1043,7 @@ public class Upgrader11to12 implements Upgrader {
   private static void verifyNoLegacyWalReference(Key key, String source) {
     if (key.getColumnFamily().equals(LogColumnFamily.NAME)) {
       try {
-        LogEntry.fromMetaWalEntry(Map.entry(key, new Value()));
+        LogEntry.getProviderIdFromMetadata(key);
       } catch (IllegalArgumentException e) {
         throw new IllegalStateException(
             "Legacy or malformed WAL reference remains after upgrade in " + source + ": " + key, e);
@@ -1109,7 +1061,7 @@ public class Upgrader11to12 implements Upgrader {
       String[] fields = markerData.split(",", 2);
       Preconditions.checkArgument(fields.length == 2, "Expected WAL state and path");
       var state = WalStateManager.WalState.valueOf(fields[0]);
-      var entry = LogEntry.fromPath(DfsWalProvider.PROVIDER_ID, fields[1]);
+      var entry = DfsWalProvider.fromPath(new Path(fields[1]));
       Preconditions.checkArgument(markerId.equals(entry.getUniqueID()),
           "WAL marker UUID %s does not match its znode name %s", entry.getUniqueID(), markerId);
       return new String(WalStateManager.serialize(state, entry), UTF_8);

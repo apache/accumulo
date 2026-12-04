@@ -27,7 +27,6 @@ import static org.apache.accumulo.core.util.threads.ThreadPoolNames.TSERVER_WAL_
 import java.io.DataInputStream;
 import java.io.EOFException;
 import java.io.IOException;
-import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -58,7 +57,6 @@ import org.apache.accumulo.core.util.threads.ThreadPools;
 import org.apache.accumulo.server.AbstractServer;
 import org.apache.accumulo.server.ServerContext;
 import org.apache.accumulo.server.fs.VolumeManager;
-import org.apache.accumulo.server.log.DfsWalProvider;
 import org.apache.accumulo.server.log.LogSortInformation;
 import org.apache.accumulo.server.log.SortedLogState;
 import org.apache.accumulo.server.zookeeper.DistributedWorkQueue;
@@ -173,10 +171,8 @@ public class LogSorter implements MetricsProducer {
       // the following call does not throw an exception if the file/dir does not exist
       fs.deleteRecursively(new Path(destPath));
 
-      InputStream source =
-          providerId.equals(DfsWalProvider.PROVIDER_ID) ? fs.open(new Path(sourceReference))
-              : context.getWalProviderRegistry().get(providerId).open(sourceReference);
-      input = new CountingInputStream(source);
+      input = new CountingInputStream(
+          context.getWalProviderRegistry().get(providerId).open(sourceReference));
 
       try {
         decryptingInput = DfsLogger.getDecryptingStream(input, cryptoService);

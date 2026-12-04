@@ -180,21 +180,18 @@ public class VolumeUtilTest {
 
     String walUUID = UUID.randomUUID().toString();
     String fileName = "hdfs://nn1/accumulo/wal/localhost+9997/" + walUUID;
-    LogEntry le = LogEntry.fromPath(DfsWalProvider.PROVIDER_ID, fileName);
+    LogEntry le = DfsWalProvider.fromPath(new Path(fileName));
     LogEntry fixedVolume = VolumeUtil.switchVolume(le, replacements);
-    assertEquals("viewfs:/a/accumulo/wal/localhost+9997/" + walUUID,
-        fixedVolume.getPath().toString());
+    assertEquals("viewfs:/a/accumulo/wal/localhost+9997/" + walUUID, fixedVolume.getReference());
 
     fileName = "hdfs://nn1:9000/accumulo/wal/localhost+9997/" + walUUID;
-    le = LogEntry.fromPath(DfsWalProvider.PROVIDER_ID, fileName);
+    le = DfsWalProvider.fromPath(new Path(fileName));
     fixedVolume = VolumeUtil.switchVolume(le, replacements);
-    assertEquals("viewfs:/a/accumulo/wal/localhost+9997/" + walUUID,
-        fixedVolume.getPath().toString());
+    assertEquals("viewfs:/a/accumulo/wal/localhost+9997/" + walUUID, fixedVolume.getReference());
 
     fileName = "hdfs://nn2/accumulo/wal/localhost+9997/" + walUUID;
-    le = LogEntry.fromPath(DfsWalProvider.PROVIDER_ID, fileName);
+    le = DfsWalProvider.fromPath(new Path(fileName));
     fixedVolume = VolumeUtil.switchVolume(le, replacements);
-    assertEquals("viewfs:/b/accumulo/wal/localhost+9997/" + walUUID,
-        fixedVolume.getPath().toString());
+    assertEquals("viewfs:/b/accumulo/wal/localhost+9997/" + walUUID, fixedVolume.getReference());
   }
 }

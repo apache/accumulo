@@ -31,6 +31,8 @@ import org.apache.accumulo.server.log.DfsWalProvider;
 import org.apache.hadoop.fs.Path;
 import org.junit.jupiter.api.Test;
 
+import com.google.common.hash.Hashing;
+
 class RecoveryPathTest {
 
   private static final String ID = "11111111-1111-1111-1111-111111111111";
@@ -40,7 +42,7 @@ class RecoveryPathTest {
     var dirs = List.of("hdfs://nn2/accumulo/recovery");
     for (String path : List.of("hdfs://nn1/accumulo/wal/" + ID,
         "hdfs://nn1/accumulo/wal/host+1234/" + ID)) {
-      var log = LogEntry.fromPath(DfsWalProvider.PROVIDER_ID, path);
+      var log = DfsWalProvider.fromPath(new Path(path));
       assertEquals(new Path(dirs.get(0), ID), RecoveryPath.getRecoveryPath(log, dirs));
     }
   }
@@ -50,12 +52,25 @@ class RecoveryPathTest {
     List<String> recoveryDirectories = List.of("hdfs://nn1/accumulo/recovery",
         "hdfs://nn2/accumulo/recovery", "hdfs://nn3/accumulo/recovery");
     Set<String> selectedVolumes = new HashSet<>();
+    var placement = new RecoveryPath(recoveryDirectories);
 
     for (int i = 0; i < 300; i++) {
       UUID uuid = UUID.nameUUIDFromBytes(("wal-" + i).getBytes(UTF_8));
-      String reference = "custom://logs/wal?uuid=" + uuid + "&shard=" + i;
+      String reference = "custom:wal?key=" + i;
       LogEntry logEntry = LogEntry.fromReference("custom", reference, uuid);
-      Path selected = RecoveryPath.getRecoveryPath(logEntry, recoveryDirectories);
+      Path selected = placement.getRecoveryPath(uuid);
+      String previousWinner = null;
+      long previousScore = 0;
+      // These directories are in lexical order, as in the old implementation.
+      for (String directory : recoveryDirectories) {
+        long score = Hashing.murmur3_128().hashString(uuid.toString() + "\u0000" + directory, UTF_8)
+            .asLong();
+        if (previousWinner == null || Long.compareUnsigned(score, previousScore) > 0) {
+          previousWinner = directory;
+          previousScore = score;
+        }
+      }
+      assertEquals(new Path(previousWinner, uuid.toString()), selected);
       Path selectedWithDifferentOrder = RecoveryPath.getRecoveryPath(logEntry, List
           .of(recoveryDirectories.get(2), recoveryDirectories.get(0), recoveryDirectories.get(1)));
       assertEquals(selected, selectedWithDifferentOrder);

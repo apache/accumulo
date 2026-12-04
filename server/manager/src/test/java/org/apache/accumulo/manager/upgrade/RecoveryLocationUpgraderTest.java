@@ -32,8 +32,6 @@ import org.apache.accumulo.core.conf.DefaultConfiguration;
 import org.apache.accumulo.core.volume.VolumeImpl;
 import org.apache.accumulo.server.fs.VolumeManager;
 import org.apache.accumulo.server.fs.VolumeManagerImpl;
-import org.apache.accumulo.server.log.DfsWalProvider;
-import org.apache.accumulo.server.log.LogSortInformation;
 import org.apache.accumulo.server.log.SortedLogState;
 import org.apache.accumulo.server.manager.recovery.RecoveryPath;
 import org.apache.hadoop.conf.Configuration;
@@ -47,7 +45,7 @@ class RecoveryLocationUpgraderTest {
   java.nio.file.Path tempDir;
 
   @Test
-  void relocatesCompletedSortWithoutRawWalAndRetargetsQueuedWork() throws IOException {
+  void relocatesCompletedSortWithoutRawWal() throws IOException {
     try (var fs = VolumeManagerImpl.getLocalForTesting(tempDir.toString())) {
       var id = UUID.randomUUID();
       Path oldVolume = new Path(tempDir.resolve("old").toUri());
@@ -60,12 +58,8 @@ class RecoveryLocationUpgraderTest {
       var migration = new RecoveryLocationUpgrader(fs, recoveryDirs, Map.of(oldVolume, newVolume));
       migration.migrateCompletedSorts();
       migration.migrateCompletedSorts(); // Retry after the source has been moved.
-      var work = new LogSortInformation(id, DfsWalProvider.PROVIDER_ID,
-          new Path(oldVolume, "wal/host+1234/" + id).toString(), source.toString());
-      var updated = migration.retarget(work);
-      assertEquals(updated, migration.retarget(updated));
-      assertEquals(destination.toString(), updated.destination());
-      assertEquals(new Path(newVolume, "wal/host+1234/" + id).toString(), updated.source());
+      Path raw = new Path(oldVolume, "wal/host+1234/" + id);
+      migration.ensureRecoverable(raw, id);
       assertTrue(fs.exists(SortedLogState.getFinishedMarkerPath(destination.toString())));
       assertFalse(fs.exists(source));
       try (var in = fs.open(new Path(destination, "part-r-00000.rf"))) {
@@ -75,7 +69,7 @@ class RecoveryLocationUpgraderTest {
   }
 
   @Test
-  void reschedulesUnfinishedSortOnlyWhenRawWalIsReadable() throws IOException {
+  void unfinishedSortRequiresReadableRawWal() throws IOException {
     try (var fs = VolumeManagerImpl.getLocalForTesting(tempDir.toString())) {
       var id = UUID.randomUUID();
       Path base = new Path(tempDir.toUri());
@@ -84,12 +78,10 @@ class RecoveryLocationUpgraderTest {
       Path newRecoveryDir = new Path(base, "new/recovery");
       fs.mkdirs(oldSort);
       var migration = new RecoveryLocationUpgrader(fs, Set.of(newRecoveryDir.toString()), Map.of());
-      var work = new LogSortInformation(id, DfsWalProvider.PROVIDER_ID, raw.toString(),
-          oldSort.toString());
-      assertThrows(IOException.class, () -> migration.retarget(work));
+      migration.migrateCompletedSorts();
+      assertThrows(IOException.class, () -> migration.ensureRecoverable(raw, id));
       fs.create(raw).close();
-      assertEquals(new Path(newRecoveryDir, id.toString()).toString(),
-          migration.retarget(work).destination());
+      migration.ensureRecoverable(raw, id);
       assertTrue(fs.exists(oldSort));
     }
   }

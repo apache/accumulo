@@ -75,7 +75,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.google.common.base.Preconditions;
-import com.google.common.net.HostAndPort;
 
 /**
  * Wrap a connection to a logger.
@@ -298,13 +297,13 @@ public final class DfsLogger implements Comparable<DfsLogger> {
    */
   public static DfsLogger createNew(ServerContext context, AtomicLong syncCounter,
       AtomicLong flushCounter, AtomicLong walSlowSyncCounter, AtomicLong walWriteFailureCounter,
-      HostAndPort address, WalProvider provider) throws IOException {
+      WalProvider provider) throws IOException {
 
     UUID id = UUID.randomUUID();
     WalProvider.Writer writer = provider.create(id);
     DfsLogger dfsLogger = null;
     try {
-      LogEntry log = LogEntry.fromReference(provider.getId(), writer.getReference(), id, address);
+      LogEntry log = LogEntry.fromReference(provider.getId(), writer.getReference(), id);
       dfsLogger = new DfsLogger(log);
       long slowFlushMillis =
           context.getConfiguration().getTimeInMillis(Property.TSERV_SLOW_FLUSH_MILLIS);
@@ -396,8 +395,6 @@ public final class DfsLogger implements Comparable<DfsLogger> {
   private synchronized void open(ServerContext context, WalProvider.Writer writer,
       AtomicLong syncCounter, AtomicLong flushCounter, AtomicLong walSlowSyncCounter,
       AtomicLong walWriteFailureCounter, long slowFlushMillis) throws IOException {
-    log.debug("Address is {}", logEntry.getTServerAddress());
-
     log.debug("DfsLogger.open() begin");
 
     LoggerOperation op;

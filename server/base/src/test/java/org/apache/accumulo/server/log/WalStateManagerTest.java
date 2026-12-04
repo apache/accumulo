@@ -19,7 +19,9 @@
 package org.apache.accumulo.server.log;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.easymock.EasyMock.aryEq;
 import static org.easymock.EasyMock.createMock;
+import static org.easymock.EasyMock.eq;
 import static org.easymock.EasyMock.expect;
 import static org.easymock.EasyMock.expectLastCall;
 import static org.easymock.EasyMock.replay;
@@ -37,6 +39,7 @@ import org.apache.accumulo.core.tabletserver.log.LogEntry;
 import org.apache.accumulo.core.zookeeper.ZooSession;
 import org.apache.accumulo.server.ServerContext;
 import org.apache.accumulo.server.log.WalStateManager.WalState;
+import org.apache.zookeeper.KeeperException;
 import org.junit.jupiter.api.Test;
 
 import com.google.gson.JsonParser;
@@ -44,15 +47,37 @@ import com.google.gson.JsonParser;
 class WalStateManagerTest {
 
   @Test
+  void closesExistingMarkerWithoutReadingOrRecreatingIt() throws Exception {
+    ServerContext context = createMock(ServerContext.class);
+    ZooSession session = createMock(ZooSession.class);
+    ZooReaderWriter zoo = createMock(ZooReaderWriter.class);
+    var server = new TServerInstance("localhost:1234[SESSION]");
+    var entry = LogEntry.fromReference("custom", "object-key", UUID.randomUUID());
+    String path = WalStateManager.ZWALS + "/" + server + "/" + entry.getUniqueID();
+    byte[] data = WalStateManager.serialize(WalState.CLOSED, entry);
+    expect(context.getZooSession()).andReturn(session);
+    expect(session.asReaderWriter()).andReturn(zoo);
+    expect(zoo.exists(WalStateManager.ZWALS)).andReturn(true);
+    expect(zoo.overwritePersistentData(eq(path), aryEq(data), eq(-1))).andReturn(true)
+        .andThrow(new KeeperException.NoNodeException());
+    replay(context, session, zoo);
+
+    var manager = new WalStateManager(context);
+    manager.closeWal(server, entry);
+    manager.closeWal(server, entry);
+    verify(context, session, zoo);
+  }
+
+  @Test
   void parseDefaultProviderWalState() {
-    String id = "11111111-1111-1111-1111-111111111111";
+    UUID id = UUID.fromString("11111111-1111-1111-1111-111111111111");
     String reference = "hdfs://nn/accumulo/wal/host+1234/" + id;
     var parsed = WalStateManager.parse(WalStateManager.serialize(WalState.CLOSED,
-        LogEntry.fromPath(DfsWalProvider.PROVIDER_ID, reference)), UUID.fromString(id));
+        LogEntry.fromReference(DfsWalProvider.PROVIDER_ID, reference, id)), id);
     assertEquals(WalState.CLOSED, parsed.state());
     assertEquals(DfsWalProvider.PROVIDER_ID, parsed.providerId());
     assertEquals(reference, parsed.reference());
-    assertEquals(id, parsed.uniqueId().toString());
+    assertEquals(id, parsed.uniqueId());
   }
 
   @Test
@@ -68,29 +93,29 @@ class WalStateManagerTest {
     ZooReaderWriter zoo = createMock(ZooReaderWriter.class);
     TServerInstance server = new TServerInstance("localhost:1234[SESSION]");
     String serverPath = WalStateManager.ZWALS + "/" + server;
-    String reference = "customfs://nn/accumulo/wal/11111111-1111-1111-1111-111111111111";
+    UUID id = UUID.fromString("11111111-1111-1111-1111-111111111111");
+    var entry = LogEntry.fromReference("custom", "custom:object-key", id);
 
     expect(context.getZooSession()).andReturn(session);
     expect(session.asReaderWriter()).andReturn(zoo);
     expect(zoo.exists(WalStateManager.ZWALS)).andReturn(true);
     zoo.sync(serverPath);
     expectLastCall();
-    expect(zoo.getChildren(serverPath)).andReturn(List.of("11111111-1111-1111-1111-111111111111"));
-    expect(zoo.getData(serverPath + "/11111111-1111-1111-1111-111111111111")).andReturn(
-        WalStateManager.serialize(WalState.CLOSED, LogEntry.fromPath("custom", reference)));
+    expect(zoo.getChildren(serverPath)).andReturn(List.of(id.toString()));
+    expect(zoo.getData(serverPath + "/" + id))
+        .andReturn(WalStateManager.serialize(WalState.CLOSED, entry));
 
     replay(context, session, zoo);
     WalStateManager manager = new WalStateManager(context);
     var wal = manager.getWalsInUse(server).get(0);
-    assertEquals(LogEntry.fromPath("custom", reference, server.getHostAndPort()), wal);
-    assertEquals(server.getHostAndPort(), wal.getTServerAddress());
+    assertEquals(entry, wal);
     verify(context, session, zoo);
   }
 
   @Test
   void parseWalStateWithOpaqueReference() {
     UUID id = UUID.randomUUID();
-    String reference = "custom://wal/log?id=" + id + "&part=a/b,c|d";
+    String reference = "custom:wal?part=a/b,c|d";
     byte[] data = WalStateManager.serialize(WalState.UNREFERENCED,
         LogEntry.fromReference("example.custom", reference, id));
     assertFalse(JsonParser.parseString(new String(data, UTF_8)).getAsJsonObject().has("version"));
@@ -106,10 +131,12 @@ class WalStateManagerTest {
   @Test
   void rejectMalformedMarkers() {
     UUID id = UUID.randomUUID();
-    String json = new String(WalStateManager.serialize(WalState.CLOSED,
-        LogEntry.fromPath(DfsWalProvider.PROVIDER_ID, "hdfs://nn/wal/host+1234/" + id)), UTF_8);
+    String json = new String(
+        WalStateManager.serialize(WalState.CLOSED, LogEntry
+            .fromReference(DfsWalProvider.PROVIDER_ID, "hdfs://nn/wal/host+1234/" + id, id)),
+        UTF_8);
     for (String invalid : List.of("{", "null", "{}", json.replace("CLOSED", "UNKNOWN"),
-        json.replace("\"uuid\":\"" + id, "\"uuid\":\"" + UUID.randomUUID()))) {
+        json.replace("\"uuid\":\"" + id, "\"uuid\":\"not-a-uuid"))) {
       assertThrows(IllegalArgumentException.class,
           () -> WalStateManager.parse(invalid.getBytes(UTF_8)));
     }

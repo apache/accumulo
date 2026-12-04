@@ -39,12 +39,13 @@ import org.apache.accumulo.core.security.TablePermission;
 import org.apache.accumulo.core.tabletserver.log.LogEntry;
 import org.apache.accumulo.miniclusterImpl.MiniAccumuloClusterImpl;
 import org.apache.accumulo.miniclusterImpl.MiniAccumuloConfigImpl;
-import org.apache.accumulo.server.log.DfsWalProvider;
 import org.apache.accumulo.test.functional.ConfigurableMacBase;
+import org.apache.accumulo.test.functional.FunctionalTestUtils;
 import org.apache.accumulo.tserver.log.DfsLogger;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.FSDataOutputStream;
 import org.apache.hadoop.fs.FileSystem;
+import org.apache.hadoop.fs.Path;
 import org.apache.hadoop.fs.RawLocalFileSystem;
 import org.apache.hadoop.io.Text;
 import org.junit.jupiter.api.AfterEach;
@@ -52,8 +53,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-
-import com.google.common.net.HostAndPort;
 
 public class MissingWalHeaderCompletesRecoveryIT extends ConfigurableMacBase {
   private static final Logger log =
@@ -114,13 +113,13 @@ public class MissingWalHeaderCompletesRecoveryIT extends ConfigurableMacBase {
       MiniAccumuloClusterImpl cluster = getCluster();
       FileSystem fs = cluster.getFileSystem();
 
-      LogEntry logEntry = LogEntry.forServer(DfsWalProvider.PROVIDER_ID,
-          cluster.getConfig().getAccumuloDir().toPath().toUri().toString(),
-          HostAndPort.fromParts("127.0.0.1", 12345));
+      LogEntry logEntry = FunctionalTestUtils
+          .newDfsWalEntry(cluster.getConfig().getAccumuloDir().toPath().toUri().toString());
+      Path walPath = new Path(logEntry.getReference());
 
-      log.info("Created empty WAL at {}", logEntry.getPath().toUri());
+      log.info("Created empty WAL at {}", walPath);
 
-      fs.create(logEntry.getPath()).close();
+      fs.create(walPath).close();
 
       assertTrue(client.securityOperations().hasTablePermission("root",
           SystemTables.METADATA.tableName(), TablePermission.WRITE),
@@ -164,13 +163,13 @@ public class MissingWalHeaderCompletesRecoveryIT extends ConfigurableMacBase {
       MiniAccumuloClusterImpl cluster = getCluster();
       FileSystem fs = cluster.getFileSystem();
 
-      LogEntry logEntry = LogEntry.forServer(DfsWalProvider.PROVIDER_ID,
-          cluster.getConfig().getAccumuloDir().toPath().toUri().toString(),
-          HostAndPort.fromParts("127.0.0.1", 12345));
-      log.info("Created WAL with malformed header at {}", logEntry.getPath().toUri());
+      LogEntry logEntry = FunctionalTestUtils
+          .newDfsWalEntry(cluster.getConfig().getAccumuloDir().toPath().toUri().toString());
+      Path walPath = new Path(logEntry.getReference());
+      log.info("Created WAL with malformed header at {}", walPath);
 
       // Write half of the header
-      FSDataOutputStream wal = fs.create(logEntry.getPath());
+      FSDataOutputStream wal = fs.create(walPath);
       wal.write(DfsLogger.LOG_FILE_HEADER_V4.getBytes(UTF_8), 0,
           DfsLogger.LOG_FILE_HEADER_V4.length() / 2);
       wal.close();
