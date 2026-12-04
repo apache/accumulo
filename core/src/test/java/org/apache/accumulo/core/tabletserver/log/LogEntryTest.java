@@ -20,11 +20,11 @@ package org.apache.accumulo.core.tabletserver.log;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.AbstractMap.SimpleImmutableEntry;
+import java.util.Set;
 import java.util.UUID;
 
 import org.apache.accumulo.core.data.Key;
@@ -52,8 +52,7 @@ public class LogEntryTest {
     var logEntry = LogEntry.fromReference(PROVIDER_ID, REFERENCE, walId);
     String qualifier = logEntry.getColumnQualifier().toString();
     var json = JsonParser.parseString(qualifier).getAsJsonObject();
-    assertFalse(json.has("version"));
-    assertFalse(json.has("tserverAddress"));
+    assertEquals(Set.of("providerId", "uuid", "reference"), json.keySet());
     var restored = readQualifier(qualifier);
     assertEquals(PROVIDER_ID, restored.getProviderId());
     assertEquals(REFERENCE, restored.getReference());
@@ -64,9 +63,9 @@ public class LogEntryTest {
 
   @Test
   public void testFromMetadataPreservesQualifierForDeletes() {
+    // Use formatted JSON so reserializing the entry would change the stored qualifier.
     String qualifier = """
-        {"providerId": "%s", "tserverAddress": "localhost:9997",
-         "uuid": "%s", "reference": "%s"}
+        {"providerId": "%s", "uuid": "%s", "reference": "%s"}
         """.formatted(PROVIDER_ID, walId, REFERENCE);
     var logEntry = readQualifier(qualifier);
     assertEquals(LogEntry.fromReference(PROVIDER_ID, REFERENCE, walId), logEntry);
