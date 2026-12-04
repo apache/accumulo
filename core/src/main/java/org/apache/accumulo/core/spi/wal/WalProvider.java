@@ -150,7 +150,7 @@ public interface WalProvider {
   }
 
   /** Regular expression for valid provider IDs. */
-  String PROVIDER_ID_REGEX = "[A-Za-z0-9]+(?:\\.[A-Za-z0-9]+)";
+  String PROVIDER_ID_REGEX = "[A-Za-z0-9]++(?:\\z|\\.[A-Za-z0-9]++)";
 
   /**
    * Returns a Metrics object
