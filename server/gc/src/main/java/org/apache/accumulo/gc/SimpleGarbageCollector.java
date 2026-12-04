@@ -129,7 +129,7 @@ public class SimpleGarbageCollector extends AbstractServer implements Iface {
    * @return number of delete threads
    */
   int getNumDeleteThreads() {
-    return getConfiguration().getCount(Property.GC_DELETE_THREADS);
+    return getConfiguration().getThreadCount(Property.GC_DELETE_THREADS);
   }
 
   /**

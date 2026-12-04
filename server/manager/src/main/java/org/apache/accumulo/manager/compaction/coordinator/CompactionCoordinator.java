@@ -956,8 +956,8 @@ public class CompactionCoordinator
   }
 
   private void wakeIdleCompactors() {
-    final int wakeThreads =
-        ctx.getConfiguration().getCount(Property.COMPACTION_COORDINATOR_COMPACTOR_WAKEUP_THREADS);
+    final int wakeThreads = ctx.getConfiguration()
+        .getThreadCount(Property.COMPACTION_COORDINATOR_COMPACTOR_WAKEUP_THREADS);
     if (wakeThreads <= 0) {
       LOG.info("{} is not a positive number, not waking compactors",
           Property.COMPACTION_COORDINATOR_COMPACTOR_WAKEUP_THREADS.getKey());

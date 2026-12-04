@@ -391,7 +391,7 @@ public class ScanServer extends AbstractServer
     ServiceLock lock = announceExistence();
     this.getContext().setServiceLock(lock);
 
-    int threadPoolSize = getConfiguration().getCount(Property.SSERV_WAL_SORT_MAX_CONCURRENT);
+    int threadPoolSize = getConfiguration().getThreadCount(Property.SSERV_WAL_SORT_MAX_CONCURRENT);
     if (threadPoolSize > 0) {
       final LogSorter logSorter = new LogSorter(this);
       metricsInfo.addMetricsProducers(logSorter);

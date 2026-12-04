@@ -385,6 +385,21 @@ public abstract class AccumuloConfiguration implements Iterable<Entry<String,Str
   }
 
   /**
+   * Gets a property of type {@link PropertyType#THREAD_COUNT}, interpreting the value properly (as
+   * an integer).
+   *
+   * @param property property to get
+   * @return property value
+   * @throws IllegalArgumentException if the property is of the wrong type
+   */
+  public int getThreadCount(Property property) {
+    checkType(property, PropertyType.THREAD_COUNT);
+
+    String countString = get(property);
+    return Integer.parseInt(countString);
+  }
+
+  /**
    * Gets a property of type {@link PropertyType#PATH} or {@link PropertyType#ABSOLUTEPATH}.
    *
    * @param property property to get
