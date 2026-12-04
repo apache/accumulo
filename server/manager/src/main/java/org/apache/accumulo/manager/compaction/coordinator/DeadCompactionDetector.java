@@ -21,11 +21,9 @@ package org.apache.accumulo.manager.compaction.coordinator;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -38,6 +36,7 @@ import org.apache.accumulo.core.dataImpl.KeyExtent;
 import org.apache.accumulo.core.fate.FateClient;
 import org.apache.accumulo.core.fate.FateInstanceType;
 import org.apache.accumulo.core.fate.FateKey;
+import org.apache.accumulo.core.gc.GcCandidate;
 import org.apache.accumulo.core.metadata.schema.Ample;
 import org.apache.accumulo.core.metadata.schema.Ample.DataLevel;
 import org.apache.accumulo.core.metadata.schema.ExternalCompactionId;
@@ -49,8 +48,6 @@ import org.apache.accumulo.core.util.compaction.ExternalCompactionUtil;
 import org.apache.accumulo.core.util.threads.ThreadPools;
 import org.apache.accumulo.manager.tableOps.FateEnv;
 import org.apache.accumulo.server.ServerContext;
-import org.apache.accumulo.server.util.FindCompactionTmpFiles;
-import org.apache.hadoop.fs.Path;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -184,13 +181,14 @@ public class DeadCompactionDetector {
     if (!orphanedCompactions.isEmpty()) {
       var runningSet = Objects.requireNonNull(compactors.running());
       orphanedCompactions.removeIf(rc -> runningSet.contains(rc.id()));
-      Set<Path> tmpFilesToDelete = new HashSet<>();
-      orphanedCompactions.forEach(rc -> {
-        log.trace("attempting to find tmp files for removed compaction {}", rc);
-        FindCompactionTmpFiles.findTmpFiles(context, rc.table(), rc.dir(), Set.of(rc.id()),
-            tmpFilesToDelete::add);
+
+      Map<DataLevel,List<Ample.OrphanedCompaction>> partitioned = orphanedCompactions.stream()
+          .collect(Collectors.groupingBy(oc -> DataLevel.of(oc.table())));
+      partitioned.forEach((dataLevel, ocs) -> {
+        var candidates =
+            ocs.stream().map(oc -> GcCandidate.forTabletFile(oc.outputFile())).toList();
+        context.getAmple().putGcFileAndDirCandidates(dataLevel, candidates);
       });
-      FindCompactionTmpFiles.deleteTempFiles(context, tmpFilesToDelete);
       context.getAmple().orphanedCompactions().delete(orphanedCompactions);
     }
 

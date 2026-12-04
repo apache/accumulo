@@ -24,6 +24,7 @@ import static org.apache.accumulo.test.compaction.ExternalCompactionTestUtils.co
 import static org.apache.accumulo.test.compaction.ExternalCompactionTestUtils.createTable;
 import static org.apache.accumulo.test.compaction.ExternalCompactionTestUtils.getRunningCompactions;
 import static org.apache.accumulo.test.compaction.ExternalCompactionTestUtils.waitForCompactionStartAndReturnEcids;
+import static org.apache.accumulo.test.compaction.ExternalCompactionTestUtils.waitForCompactions;
 import static org.apache.accumulo.test.compaction.ExternalCompactionTestUtils.writeData;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -59,7 +60,6 @@ import org.apache.accumulo.manager.compaction.coordinator.CompactionCoordinator;
 import org.apache.accumulo.minicluster.ServerType;
 import org.apache.accumulo.miniclusterImpl.MiniAccumuloConfigImpl;
 import org.apache.accumulo.server.ServerContext;
-import org.apache.accumulo.server.util.FindCompactionTmpFiles;
 import org.apache.accumulo.test.functional.SlowIterator;
 import org.apache.accumulo.test.harness.MiniClusterConfigurationCallback;
 import org.apache.accumulo.test.harness.SharedMiniClusterBase;
@@ -117,8 +117,7 @@ public class ExternalCompaction_3_IT extends SharedMiniClusterBase {
       TableId tid = getCluster().getServerContext().getTableId(table1);
 
       // Wait for the compaction to start by waiting for 1 external compaction column
-      Set<ExternalCompactionId> ecids =
-          waitForCompactionStartAndReturnEcids(getCluster().getServerContext(), tid);
+      var compactions = waitForCompactions(getCluster().getServerContext(), tid);
 
       var md = new ArrayList<TabletMetadata>();
       try (TabletsMetadata tm = getCluster().getServerContext().getAmple().readTablets()
@@ -127,16 +126,18 @@ public class ExternalCompaction_3_IT extends SharedMiniClusterBase {
         assertEquals(2, md.size());
       }
 
-      // Verify that a tmp file is created
-      Wait.waitFor(() -> FindCompactionTmpFiles
-          .findTempFiles(getCluster().getServerContext(), tid.canonical()).size() == 1);
+      assertEquals(1, compactions.size());
+
+      // Verify that a compaction file is created
+      var outputFile = compactions.values().iterator().next().getOutputFile().getPath();
+      Wait.waitFor(() -> getCluster().getFileSystem().exists(outputFile));
 
       // Merge - blocking operation
       Text start = md.get(0).getPrevEndRow();
       Text end = md.get(1).getEndRow();
       client.tableOperations().merge(table1, start, end);
 
-      confirmCompactionsNoLongerRunning(getCluster().getServerContext(), ecids);
+      confirmCompactionsNoLongerRunning(getCluster().getServerContext(), compactions.keySet());
 
       // ensure compaction ids were deleted by merge operation from metadata table
       try (TabletsMetadata tm = getCluster().getServerContext().getAmple().readTablets()
@@ -144,7 +145,7 @@ public class ExternalCompaction_3_IT extends SharedMiniClusterBase {
         Set<ExternalCompactionId> ecids2 = tm.stream()
             .flatMap(t -> t.getExternalCompactions().keySet().stream()).collect(Collectors.toSet());
         // keep checking until test times out
-        while (!Collections.disjoint(ecids, ecids2)) {
+        while (!Collections.disjoint(compactions.keySet(), ecids2)) {
           UtilWaitThread.sleep(25);
           ecids2 = tm.stream().flatMap(t -> t.getExternalCompactions().keySet().stream())
               .collect(Collectors.toSet());
@@ -152,8 +153,7 @@ public class ExternalCompaction_3_IT extends SharedMiniClusterBase {
       }
 
       // Verify that the tmp file are cleaned up
-      Wait.waitFor(() -> FindCompactionTmpFiles
-          .findTempFiles(getCluster().getServerContext(), tid.canonical()).isEmpty());
+      Wait.waitFor(() -> !getCluster().getFileSystem().exists(outputFile));
 
       // We need to cancel the compaction or delete the table here because we initiate a user
       // compaction above in the test. Even though the external compaction was cancelled
