@@ -272,17 +272,14 @@ public class ExternalCompactionTestUtils {
 
   public static Set<ExternalCompactionId> waitForCompactionStartAndReturnEcids(ServerContext ctx,
       TableId tid) {
-    Set<ExternalCompactionId> ecids = new HashSet<>();
-    do {
+    return Wait.waitUntil(() -> {
       try (TabletsMetadata tm =
           ctx.getAmple().readTablets().forTable(tid).fetch(ColumnType.ECOMP).build()) {
-        tm.stream().flatMap(t -> t.getExternalCompactions().keySet().stream()).forEach(ecids::add);
+        var ecids = tm.stream().flatMap(t -> t.getExternalCompactions().keySet().stream())
+            .collect(Collectors.toUnmodifiableSet());
+        return ecids.isEmpty() ? null : ecids;
       }
-      if (ecids.isEmpty()) {
-        UtilWaitThread.sleep(50);
-      }
-    } while (ecids.isEmpty());
-    return ecids;
+    }, 600_000, 50);
   }
 
   public static long countTablets(ServerContext ctx, String tableName,
