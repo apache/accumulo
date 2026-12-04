@@ -201,11 +201,12 @@ public class CachableBlockFile {
           byte[] serializedMetadata = cachedMetadataSupplier.get();
           if (serializedMetadata == null) {
             if (fileLenCache == null) {
-              tmpReader = new BCFile.Reader(fsIn, lengthSupplier.get(), conf, cryptoService);
+              tmpReader =
+                  new BCFile.Reader(cacheId, fsIn, lengthSupplier.get(), conf, cryptoService);
             } else {
               long len = getCachedFileLen();
               try {
-                tmpReader = new BCFile.Reader(fsIn, len, conf, cryptoService);
+                tmpReader = new BCFile.Reader(cacheId, fsIn, len, conf, cryptoService);
               } catch (Exception e) {
                 log.debug("Failed to open {}, clearing file length cache and retrying", cacheId, e);
                 fileLenCache.invalidate(cacheId);
@@ -213,11 +214,11 @@ public class CachableBlockFile {
 
               if (tmpReader == null) {
                 len = getCachedFileLen();
-                tmpReader = new BCFile.Reader(fsIn, len, conf, cryptoService);
+                tmpReader = new BCFile.Reader(cacheId, fsIn, len, conf, cryptoService);
               }
             }
           } else {
-            tmpReader = new BCFile.Reader(serializedMetadata, fsIn, conf, cryptoService);
+            tmpReader = new BCFile.Reader(cacheId, serializedMetadata, fsIn, conf, cryptoService);
           }
         } catch (IOException | RuntimeException e) {
           fsIn.close();

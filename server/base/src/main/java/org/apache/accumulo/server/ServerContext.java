@@ -61,6 +61,7 @@ import org.apache.accumulo.core.data.NamespaceId;
 import org.apache.accumulo.core.data.ResourceGroupId;
 import org.apache.accumulo.core.data.TableId;
 import org.apache.accumulo.core.lock.ServiceLock;
+import org.apache.accumulo.core.logging.FileOperationsLogger;
 import org.apache.accumulo.core.metadata.schema.Ample;
 import org.apache.accumulo.core.metadata.schema.Ample.DataLevel;
 import org.apache.accumulo.core.metrics.MetricsInfo;
@@ -178,6 +179,7 @@ public class ServerContext extends ClientContext {
       };
       return ThriftTransportPool.startNew(maxAgeSupplier, true);
     });
+    FileOperationsLogger.startLoggingFileSystemMetrics(sharedScheduledThreadPool.get());
   }
 
   /**
