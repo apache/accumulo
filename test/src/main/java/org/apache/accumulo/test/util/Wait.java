@@ -102,6 +102,8 @@ public class Wait {
    * {@link #SLEEP_MILLIS}. Both are scaled by the timeout factor.
    *
    * @param callable when condition evaluates to non-null, return from wait
+   * @param failMessage optional message to include in IllegalStateException if condition not met
+   *        before expiration.
    * @return the first non-null value returned from the callable
    */
   public static <T> T waitUntil(final Callable<T> callable, final String failMessage) {
@@ -172,8 +174,8 @@ public class Wait {
    */
   public static void waitFor(final Condition condition, final long duration, final long sleepMillis,
       final String failMessage) {
-    Callable<Boolean> callable = () -> condition.isSatisfied() ? Boolean.TRUE : null;
-    Preconditions.checkState(waitUntil(callable, duration, sleepMillis, failMessage));
+    Callable<String> callable = () -> condition.isSatisfied() ? "" : null;
+    Preconditions.checkState(waitUntil(callable, duration, sleepMillis, failMessage).isEmpty());
   }
 
   /**
@@ -205,11 +207,15 @@ public class Wait {
       }
     } catch (InterruptedException ex) {
       Thread.currentThread().interrupt();
-      throw new IllegalStateException("Interrupted during wait");
+      throw new IllegalStateException(failMessage + " Interrupted during wait", ex);
     } catch (Exception ex) {
       throw new IllegalStateException(failMessage + ". Failed because of exception in condition",
           ex);
     }
+
+    Preconditions.checkArgument(!(value instanceof Boolean),
+        "Use waitFor() instead of waitUntil() for booleans.");
+
     if (value == null) {
       throw new IllegalStateException(failMessage + ". Timeout exceeded");
     }
