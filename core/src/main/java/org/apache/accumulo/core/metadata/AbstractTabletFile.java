@@ -65,9 +65,11 @@ public abstract class AbstractTabletFile<T extends AbstractTabletFile<T>>
           : stripZeroTail(range.getStartKey().getRowData()).toString();
       String endRow = range.isInfiniteStopKey() ? "+inf"
           : stripZeroTail(range.getEndKey().getRowData()).toString();
-      return getFileName() + " (" + startRow + "," + endRow + "]";
+      return getPath().getParent().getName() + "/" + getFileName() + " (" + startRow + "," + endRow
+          + "]";
     } else {
-      return getFileName();
+      // The parent and file name should be able to uniquely identify any Accumulo file
+      return getPath().getParent().getName() + "/" + getFileName();
     }
   }
 
