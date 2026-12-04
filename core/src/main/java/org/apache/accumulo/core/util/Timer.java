@@ -85,6 +85,9 @@ public final class Timer {
    * @return the elapsed time in the specified TimeUnit.
    */
   public long elapsed(TimeUnit unit) {
+    if (unit == TimeUnit.NANOSECONDS) {
+      return getElapsedNanos();
+    }
     return unit.convert(getElapsedNanos(), TimeUnit.NANOSECONDS);
   }
 
