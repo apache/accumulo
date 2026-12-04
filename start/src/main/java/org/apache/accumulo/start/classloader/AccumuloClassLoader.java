@@ -22,7 +22,6 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 
 import java.io.File;
 import java.io.IOException;
-import java.io.InputStreamReader;
 import java.net.MalformedURLException;
 import java.net.URI;
 import java.net.URISyntaxException;
@@ -92,9 +91,9 @@ public class AccumuloClassLoader {
     try {
       var config = new PropertiesConfiguration();
       var fileHandler = new FileHandler(config);
-      try (var reader = new InputStreamReader(accumuloConfigUrl.openStream(), UTF_8)) {
-        fileHandler.load(reader);
-      }
+      fileHandler.setURL(accumuloConfigUrl);
+      fileHandler.setEncoding(UTF_8.name());
+      fileHandler.load();
       String value = config.getString(propertyName);
       if (value != null) {
         return value;

@@ -24,10 +24,13 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.io.File;
 import java.net.URL;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 
@@ -92,5 +95,35 @@ public class SiteConfigurationTest {
     var results = new HashMap<String,String>();
     conf.getProperties(results, p -> p.startsWith("instance"));
     assertEquals("myhost:2181", results.get(Property.INSTANCE_ZK_HOST.getKey()));
+  }
+
+  /**
+   * A relative include is resolved against the directory containing accumulo.properties.
+   */
+  @Test
+  public void testRelativeInclude(@TempDir Path confDir) throws Exception {
+    Path includedPropsFile = confDir.resolve("included.properties");
+    Path sitePropsFile = confDir.resolve("accumulo.properties");
+    Files.writeString(includedPropsFile, "instance.secret=includedsecret\n");
+    Files.writeString(sitePropsFile, "include=included.properties\n");
+
+    var conf = SiteConfiguration.fromFile(sitePropsFile.toFile()).build();
+    assertEquals("includedsecret", conf.get(Property.INSTANCE_SECRET));
+  }
+
+  /**
+   * An include that is relative to the working directory, not to accumulo.properties, still loads.
+   */
+  @Test
+  public void testWorkingDirRelativeInclude(@TempDir Path confDir) throws Exception {
+    Path workingDirRelativeDir = Path.of("target", "SiteConfigurationTest-workingDirInclude");
+    Path includedPropsFile = workingDirRelativeDir.resolve("included.properties");
+    Path sitePropsFile = confDir.resolve("accumulo.properties");
+    Files.createDirectories(workingDirRelativeDir);
+    Files.writeString(includedPropsFile, "instance.secret=includedsecret\n");
+    Files.writeString(sitePropsFile, "include=" + includedPropsFile + "\n");
+
+    var conf = SiteConfiguration.fromFile(sitePropsFile.toFile()).build();
+    assertEquals("includedsecret", conf.get(Property.INSTANCE_SECRET));
   }
 }

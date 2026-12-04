@@ -22,8 +22,6 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.Objects.requireNonNull;
 
 import java.io.File;
-import java.io.IOException;
-import java.io.InputStreamReader;
 import java.net.MalformedURLException;
 import java.net.URI;
 import java.net.URISyntaxException;
@@ -233,9 +231,11 @@ public class SiteConfiguration extends AccumuloConfiguration {
     var config = new PropertiesConfiguration();
     if (accumuloPropsLocation != null) {
       var fileHandler = new FileHandler(config);
-      try (var reader = new InputStreamReader(accumuloPropsLocation.openStream(), UTF_8)) {
-        fileHandler.load(reader);
-      } catch (ConfigurationException | IOException e) {
+      fileHandler.setURL(accumuloPropsLocation);
+      fileHandler.setEncoding(UTF_8.name());
+      try {
+        fileHandler.load();
+      } catch (ConfigurationException e) {
         throw new IllegalArgumentException(e);
       }
     }
