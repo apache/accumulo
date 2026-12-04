@@ -18,41 +18,81 @@
  */
 package org.apache.accumulo.server.manager.recovery;
 
-import org.apache.accumulo.server.fs.VolumeManager.FileType;
+import static java.nio.charset.StandardCharsets.UTF_8;
+
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.UUID;
+
+import org.apache.accumulo.core.tabletserver.log.LogEntry;
 import org.apache.hadoop.fs.Path;
 
-public class RecoveryPath {
+import com.google.common.hash.Hashing;
 
-  // given a wal path, transform it to a recovery path
-  public static Path getRecoveryPath(Path walPath) {
-    if (walPath.depth() >= 3 && walPath.toUri().getScheme() != null) {
-      // its a fully qualified path
-      String uuid = walPath.getName();
-      // drop uuid
-      walPath = walPath.getParent();
+public final class RecoveryPath {
 
-      // expect and drop the server component
-      if (walPath.getName().equals(FileType.WAL.getDirectory())) {
-        throw new IllegalArgumentException("Bath path " + walPath + " (missing server component)");
-      }
-      walPath = walPath.getParent();
-
-      // expect and drop the wal component
-      if (!walPath.getName().equals(FileType.WAL.getDirectory())) {
-        throw new IllegalArgumentException(
-            "Bad path " + walPath + " (missing wal directory component)");
-      }
-      walPath = walPath.getParent();
-
-      // create new path in recovery directory that is a sibling to the wal directory (same volume),
-      // without the server component
-      walPath = new Path(walPath, FileType.RECOVERY.getDirectory());
-      walPath = new Path(walPath, uuid);
-
-      return walPath;
+  private record Directory(Path path, String name, byte[] encoded) {
+    Directory(Path path, String name) {
+      this(path, name, name.getBytes(UTF_8));
     }
+  }
 
-    throw new IllegalArgumentException("Bad path " + walPath);
+  private final Directory[] directories;
+
+  public RecoveryPath(Collection<String> recoveryDirectories) {
+    var normalized = new LinkedHashMap<String,Directory>();
+    for (String directory : recoveryDirectories) {
+      Path path = new Path(directory);
+      String name = path.toString();
+      normalized.computeIfAbsent(name, key -> new Directory(path, key));
+    }
+    if (normalized.isEmpty()) {
+      throw new IllegalArgumentException("No recovery directories are configured");
+    }
+    directories = normalized.values().toArray(Directory[]::new);
+  }
+
+  /** Derive the recovery path using the WAL UUID and configured recovery directories. */
+  public static Path getRecoveryPath(LogEntry logEntry, Collection<String> recoveryDirectories) {
+    return getRecoveryPath(logEntry.getUniqueID(), recoveryDirectories);
+  }
+
+  public static Path getRecoveryPath(UUID walId, Collection<String> recoveryDirectories) {
+    return new RecoveryPath(recoveryDirectories).getRecoveryPath(walId);
+  }
+
+  public Path getRecoveryPath(UUID walId) {
+    String id = walId.toString();
+    return new Path(chooseRecoveryVolume(id), id);
+  }
+
+  /**
+   * Selects the recovery directory with the highest stable rendezvous hash score for this WAL.
+   *
+   * <p>
+   * Lexical tie-breaking preserves the original sorted iteration's choice without sorting.
+   */
+  public static Path chooseRecoveryVolume(UUID walId, Collection<String> recoveryDirectories) {
+    return new RecoveryPath(recoveryDirectories).chooseRecoveryVolume(walId.toString());
+  }
+
+  private Path chooseRecoveryVolume(String id) {
+    if (directories.length == 1) {
+      return directories[0].path();
+    }
+    byte[] idBytes = id.getBytes(UTF_8);
+    Directory selectedDirectory = null;
+    long selectedScore = 0;
+    for (Directory directory : directories) {
+      long score = Hashing.murmur3_128().newHasher(idBytes.length + 1 + directory.encoded().length)
+          .putBytes(idBytes).putByte((byte) 0).putBytes(directory.encoded()).hash().asLong();
+      if (selectedDirectory == null || Long.compareUnsigned(score, selectedScore) > 0
+          || (score == selectedScore && directory.name().compareTo(selectedDirectory.name()) < 0)) {
+        selectedDirectory = directory;
+        selectedScore = score;
+      }
+    }
+    return selectedDirectory.path();
   }
 
 }

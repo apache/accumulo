@@ -19,25 +19,28 @@
 package org.apache.accumulo.server.log;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.apache.accumulo.core.util.LazySingletons.GSON;
 
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Map.Entry;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 import org.apache.accumulo.core.fate.zookeeper.ZooReaderWriter;
 import org.apache.accumulo.core.fate.zookeeper.ZooUtil.NodeExistsPolicy;
 import org.apache.accumulo.core.fate.zookeeper.ZooUtil.NodeMissingPolicy;
 import org.apache.accumulo.core.metadata.TServerInstance;
+import org.apache.accumulo.core.tabletserver.log.LogEntry;
 import org.apache.accumulo.server.ServerContext;
-import org.apache.hadoop.fs.Path;
 import org.apache.zookeeper.KeeperException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+
+import com.google.gson.JsonParseException;
 
 /**
  * This class governs the space in Zookeeper that advertises the status of Write-Ahead Logs in use
@@ -51,7 +54,7 @@ import org.slf4j.LoggerFactory;
  * The state of the WALs is kept in Zookeeper under /accumulo/&lt;instanceid&gt;/wals. For each
  * server, there is a znode formatted like the TServerInstance.toString(): "host:port[sessionid]".
  * Under the server znode, is a node for each log, using the UUID for the log. In each of the WAL
- * znodes, is the current state of the log, and the full path to the log.
+ * znodes, a JSON object stores the current state of the log, provider ID, UUID, and reference.
  *
  * <p>
  * The state [OPEN, CLOSED, UNREFERENCED] is what the tablet server believes to be the state of the
@@ -77,6 +80,9 @@ public class WalStateManager {
 
   public static final String ZWALS = "/wals";
 
+  private record Marker(WalState state, String providerId, String uuid, String reference) {
+  }
+
   public enum WalState {
     /* log is open, and may be written to */
     OPEN,
@@ -86,7 +92,7 @@ public class WalStateManager {
     UNREFERENCED
   }
 
-  public record WalStatePath(WalState state, Path path) {
+  public record WalStatePath(WalState state, String providerId, String reference, UUID uniqueId) {
   }
 
   private final ZooReaderWriter zoo;
@@ -129,21 +135,20 @@ public class WalStateManager {
     }
   }
 
-  // Tablet server opens a new WAL
-  public void addNewWalMarker(TServerInstance tsi, Path path) throws WalMarkerException {
-    updateState(tsi, path, WalState.OPEN);
+  public void addNewWalMarker(TServerInstance tsi, LogEntry entry) throws WalMarkerException {
+    updateState(tsi, entry, WalState.OPEN);
   }
 
-  private void updateState(TServerInstance tsi, Path path, WalState state)
+  private void updateState(TServerInstance tsi, LogEntry entry, WalState state)
       throws WalMarkerException {
-    byte[] data = (state + "," + path).getBytes(UTF_8);
+    byte[] data = serialize(state, entry);
     try {
       NodeExistsPolicy policy = NodeExistsPolicy.OVERWRITE;
       if (state == WalState.OPEN) {
         policy = NodeExistsPolicy.FAIL;
       }
-      log.debug("Setting {} to {}", path.getName(), state);
-      zoo.putPersistentData(root() + "/" + tsi + "/" + path.getName(), data, policy);
+      log.debug("Setting {} to {}", entry.getUniqueID(), state);
+      zoo.putPersistentData(root() + "/" + tsi + "/" + entry.getUniqueID(), data, policy);
     } catch (KeeperException | InterruptedException e) {
       if (e instanceof InterruptedException) {
         Thread.currentThread().interrupt();
@@ -152,19 +157,59 @@ public class WalStateManager {
     }
   }
 
-  // Tablet server has no references to the WAL
-  public void walUnreferenced(TServerInstance tsi, Path path) throws WalMarkerException {
-    updateState(tsi, path, WalState.UNREFERENCED);
+  public void walUnreferenced(TServerInstance tsi, LogEntry entry) throws WalMarkerException {
+    updateState(tsi, entry, WalState.UNREFERENCED);
+  }
+
+  public void closeWal(TServerInstance tsi, LogEntry entry) throws WalMarkerException {
+    try {
+      zoo.overwritePersistentData(root() + "/" + tsi + "/" + entry.getUniqueID(),
+          serialize(WalState.CLOSED, entry), -1);
+    } catch (KeeperException.NoNodeException e) {
+      // GC already removed the marker. Do not recreate it.
+    } catch (KeeperException | InterruptedException e) {
+      if (e instanceof InterruptedException) {
+        Thread.currentThread().interrupt();
+      }
+      throw new WalMarkerException(e);
+    }
+  }
+
+  public static byte[] serialize(WalState state, LogEntry entry) {
+    return GSON.get().toJson(new Marker(state, entry.getProviderId(),
+        entry.getUniqueID().toString(), entry.getReference())).getBytes(UTF_8);
   }
 
   public static WalStatePath parse(byte[] data) {
-    String[] parts = new String(data, UTF_8).split(",");
-    return new WalStatePath(WalState.valueOf(parts[0]), new Path(parts[1]));
+    Marker marker;
+    try {
+      marker = GSON.get().fromJson(new String(data, UTF_8), Marker.class);
+    } catch (JsonParseException e) {
+      throw new IllegalArgumentException("Malformed WAL marker", e);
+    }
+    if (marker == null || marker.state() == null || marker.uuid() == null) {
+      throw new IllegalArgumentException("Missing or invalid fields in WAL marker");
+    }
+    UUID uuid = UUID.fromString(marker.uuid());
+    if (!uuid.toString().equals(marker.uuid())) {
+      throw new IllegalArgumentException("Malformed WAL UUID in marker: " + marker.uuid());
+    }
+    LogEntry.validateReference(marker.providerId(), marker.reference());
+    return new WalStatePath(marker.state(), marker.providerId(), marker.reference(), uuid);
+  }
+
+  public static WalStatePath parse(byte[] data, UUID expectedId) {
+    WalStatePath result = parse(data);
+    if (!expectedId.equals(result.uniqueId())) {
+      throw new IllegalArgumentException(
+          "WAL marker UUID " + result.uniqueId() + " does not match its znode name " + expectedId);
+    }
+    return result;
   }
 
   // Manager needs to know the logs for the given instance
-  public List<Path> getWalsInUse(TServerInstance tsi) throws WalMarkerException {
-    List<Path> result = new ArrayList<>();
+  public List<LogEntry> getWalsInUse(TServerInstance tsi) throws WalMarkerException {
+    List<LogEntry> result = new ArrayList<>();
     try {
       String zpath = root() + "/" + tsi;
       zoo.sync(zpath);
@@ -181,9 +226,10 @@ public class WalStateManager {
         }
 
         if (zdata != null) {
-          WalStatePath parts = parse(zdata);
+          UUID walId = UUID.fromString(child);
+          WalStatePath parts = parse(zdata, walId);
           if (parts.state() != WalState.UNREFERENCED) {
-            result.add(parts.path());
+            result.add(LogEntry.fromReference(parts.providerId(), parts.reference(), walId));
           }
         }
       }
@@ -226,7 +272,7 @@ public class WalStateManager {
   public WalStatePath state(TServerInstance instance, UUID uuid) throws WalMarkerException {
     try {
       String path = root() + "/" + instance + "/" + uuid;
-      return parse(zoo.getData(path));
+      return parse(zoo.getData(path), uuid);
     } catch (KeeperException | InterruptedException e) {
       if (e instanceof InterruptedException) {
         Thread.currentThread().interrupt();
@@ -239,15 +285,35 @@ public class WalStateManager {
    * @return the state and path for all WAL markers.
    */
   public Set<WalStatePath> getAllState() throws WalMarkerException {
-    Map<TServerInstance,List<UUID>> markers = getAllMarkers();
-    Set<WalStatePath> result = new HashSet<>(markers.size());
-    for (Entry<TServerInstance,List<UUID>> entry : markers.entrySet()) {
-      for (UUID id : entry.getValue()) {
-        // WAL markers can be deleted while reading them.
-        result.add(state(entry.getKey(), id));
-      }
-    }
+    Set<WalStatePath> result = new HashSet<>();
+    forEachState(result::add);
     return result;
+  }
+
+  /** Visits existing markers without retaining all WAL IDs or states. */
+  public void forEachState(Consumer<WalStatePath> consumer) throws WalMarkerException {
+    try {
+      String path = root();
+      for (String server : zoo.getChildren(path)) {
+        String serverPath = path + "/" + server;
+        try {
+          for (String child : zoo.getChildren(serverPath)) {
+            try {
+              consumer.accept(parse(zoo.getData(serverPath + "/" + child), UUID.fromString(child)));
+            } catch (KeeperException.NoNodeException e) {
+              // GC removed the marker after the children were listed.
+            }
+          }
+        } catch (KeeperException.NoNodeException e) {
+          // GC removed the server after the children were listed.
+        }
+      }
+    } catch (KeeperException | InterruptedException e) {
+      if (e instanceof InterruptedException) {
+        Thread.currentThread().interrupt();
+      }
+      throw new WalMarkerException(e);
+    }
   }
 
   // garbage collector knows it's safe to remove the marker for a closed log
@@ -277,10 +343,4 @@ public class WalStateManager {
     }
   }
 
-  // tablet server can mark the log as closed (but still needed)
-  // manager can mark a log as unreferenced after it has made log recovery markers on the tablets
-  // that need to be recovered
-  public void closeWal(TServerInstance instance, Path path) throws WalMarkerException {
-    updateState(instance, path, WalState.CLOSED);
-  }
 }

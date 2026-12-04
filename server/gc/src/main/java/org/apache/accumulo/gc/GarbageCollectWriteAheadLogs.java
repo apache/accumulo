@@ -264,20 +264,30 @@ public class GarbageCollectWriteAheadLogs {
 
     final ExecutorService deleteThreadPool = ThreadPools.getServerThreadPools()
         .createExecutorService(context.getConfiguration(), Property.GC_DELETE_WAL_THREADS);
-    final Map<Path,Future<?>> futures = new HashMap<>(collection.size());
+    final Map<WalStatePath,Future<?>> futures = new HashMap<>(collection.size());
     final AtomicLong counter = new AtomicLong();
 
     try {
       for (WalStatePath stateFile : collection) {
-        Path path = stateFile.path();
-        futures.put(path, removeFile(deleteThreadPool, path, counter,
-            "Removing " + stateFile.state() + " WAL " + path));
+        String reference = stateFile.reference();
+        futures.put(stateFile, deleteThreadPool.submit(() -> {
+          try {
+            log.debug("Removing {} WAL {} using provider {}", stateFile.state(), reference,
+                stateFile.providerId());
+            context.getWalProviderRegistry().get(stateFile.providerId()).delete(reference);
+            counter.incrementAndGet();
+          } catch (FileNotFoundException e) {
+            // ignored
+          } catch (IOException e) {
+            log.error("Unable to delete {} WAL {}", stateFile.providerId(), reference, e);
+          }
+        }));
       }
 
       while (!futures.isEmpty()) {
-        Iterator<Entry<Path,Future<?>>> iter = futures.entrySet().iterator();
+        Iterator<Entry<WalStatePath,Future<?>>> iter = futures.entrySet().iterator();
         while (iter.hasNext()) {
-          Entry<Path,Future<?>> f = iter.next();
+          Entry<WalStatePath,Future<?>> f = iter.next();
           if (f.getValue().isDone()) {
             try {
               iter.remove();
