@@ -59,6 +59,7 @@ import org.apache.accumulo.core.data.Mutation;
 import org.apache.accumulo.core.data.ResourceGroupId;
 import org.apache.accumulo.core.data.TableId;
 import org.apache.accumulo.core.data.Value;
+import org.apache.accumulo.core.metadata.schema.CompactionMetadata;
 import org.apache.accumulo.core.metadata.schema.ExternalCompactionId;
 import org.apache.accumulo.core.metadata.schema.TabletMetadata;
 import org.apache.accumulo.core.metadata.schema.TabletMetadata.ColumnType;
@@ -272,12 +273,17 @@ public class ExternalCompactionTestUtils {
 
   public static Set<ExternalCompactionId> waitForCompactionStartAndReturnEcids(ServerContext ctx,
       TableId tid) {
+    return waitForCompactions(ctx, tid).keySet();
+  }
+
+  public static Map<ExternalCompactionId,CompactionMetadata> waitForCompactions(ServerContext ctx,
+      TableId tid) {
     return Wait.waitUntil(() -> {
-      try (TabletsMetadata tm =
+      try (TabletsMetadata tablets =
           ctx.getAmple().readTablets().forTable(tid).fetch(ColumnType.ECOMP).build()) {
-        var ecids = tm.stream().flatMap(t -> t.getExternalCompactions().keySet().stream())
-            .collect(Collectors.toUnmodifiableSet());
-        return ecids.isEmpty() ? null : ecids;
+        Map<ExternalCompactionId,CompactionMetadata> all = new HashMap<>();
+        tablets.forEach(tm -> all.putAll(tm.getExternalCompactions()));
+        return all.isEmpty() ? null : all;
       }
     }, 600_000, 50);
   }

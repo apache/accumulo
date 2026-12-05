@@ -21,6 +21,7 @@ package org.apache.accumulo.gc;
 import static com.google.common.util.concurrent.Uninterruptibles.sleepUninterruptibly;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.apache.accumulo.core.metadata.schema.TabletMetadata.ColumnType.DIR;
+import static org.apache.accumulo.core.metadata.schema.TabletMetadata.ColumnType.ECOMP;
 import static org.apache.accumulo.core.metadata.schema.TabletMetadata.ColumnType.FILES;
 import static org.apache.accumulo.core.metadata.schema.TabletMetadata.ColumnType.SCANS;
 
@@ -206,7 +207,7 @@ public class GCRun implements GarbageCollectionEnvironment {
       tabletStream = Stream.of(context.getAmple().readTablet(RootTable.EXTENT, DIR, FILES, SCANS));
     } else {
       tabletStream = TabletsMetadata.builder(context).scanTable(level.metaTable())
-          .checkConsistency().fetch(DIR, FILES, SCANS).build().stream();
+          .checkConsistency().fetch(DIR, FILES, SCANS, ECOMP).build().stream();
     }
 
     var tabletReferences = tabletStream.<Reference>mapMulti((tm, refConsumer) -> {
@@ -223,11 +224,13 @@ public class GCRun implements GarbageCollectionEnvironment {
 
       tm.getFiles().forEach(f -> refConsumer.accept(ReferenceFile.forFile(tableId, f)));
       tm.getScans().forEach(s -> refConsumer.accept(ReferenceFile.forScan(tableId, s)));
+      tm.getExternalCompactions().values().forEach(compactionMetadata -> refConsumer
+          .accept(ReferenceFile.forFile(tableId, compactionMetadata.getOutputFile().getPath())));
       refConsumer.accept(ReferenceFile.forDirectory(tableId, tm.getDirName()));
     });
 
     Stream<ReferenceFile> scanServerRefs =
-        context.getAmple().scanServerRefs().list().map(sfr -> ReferenceFile.forScan(sfr));
+        context.getAmple().scanServerRefs().list().map(ReferenceFile::forScan);
 
     return Stream.concat(tabletReferences, scanServerRefs);
   }

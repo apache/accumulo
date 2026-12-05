@@ -82,6 +82,7 @@ import org.apache.accumulo.core.data.RowRange;
 import org.apache.accumulo.core.data.TableId;
 import org.apache.accumulo.core.data.TabletId;
 import org.apache.accumulo.core.data.Value;
+import org.apache.accumulo.core.dataImpl.KeyExtent;
 import org.apache.accumulo.core.fate.Fate;
 import org.apache.accumulo.core.fate.FateId;
 import org.apache.accumulo.core.fate.FateInstanceType;
@@ -107,11 +108,11 @@ import org.apache.accumulo.core.metadata.schema.MetadataSchema;
 import org.apache.accumulo.core.metadata.schema.TabletMetadata;
 import org.apache.accumulo.core.spi.compaction.CompactionKind;
 import org.apache.accumulo.core.spi.compaction.SimpleCompactionDispatcher;
+import org.apache.accumulo.core.util.UtilWaitThread;
 import org.apache.accumulo.manager.tableOps.AbstractFateOperation;
 import org.apache.accumulo.manager.tableOps.FateEnv;
 import org.apache.accumulo.minicluster.ServerType;
 import org.apache.accumulo.miniclusterImpl.MiniAccumuloConfigImpl;
-import org.apache.accumulo.server.util.FindCompactionTmpFiles;
 import org.apache.accumulo.test.fate.TestLock;
 import org.apache.accumulo.test.functional.CompactionIT.ErrorThrowingSelector;
 import org.apache.accumulo.test.harness.MiniClusterConfigurationCallback;
@@ -485,14 +486,15 @@ public class ExternalCompaction_1_IT extends SharedMiniClusterBase {
       TableId tid = getCluster().getServerContext().getTableId(table1);
 
       // Wait for the compaction to start by waiting for 1 external compaction column
-      var ecids = ExternalCompactionTestUtils
-          .waitForCompactionStartAndReturnEcids(getCluster().getServerContext(), tid);
+      var compactions =
+          ExternalCompactionTestUtils.waitForCompactions(getCluster().getServerContext(), tid);
 
-      assertFalse(ecids.isEmpty());
+      assertEquals(1, compactions.size());
 
-      // Verify that a tmp file is created
-      Wait.waitFor(() -> FindCompactionTmpFiles
-          .findTempFiles(getCluster().getServerContext(), tid.canonical()).size() == 1);
+      // Verify that a compaction file is created
+      var outputFile = compactions.values().iterator().next().getOutputFile().getPath();
+      log.debug("Waiting for outputFile {} ", outputFile);
+      Wait.waitFor(() -> getCluster().getFileSystem().exists(outputFile));
 
       // Kill the compactor
       getCluster().getClusterControl().stop(ServerType.COMPACTOR);
@@ -500,11 +502,10 @@ public class ExternalCompaction_1_IT extends SharedMiniClusterBase {
       // DeadCompactionDetector in the CompactionCoordinator should fail the compaction and delete
       // it from the tablet.
       ExternalCompactionTestUtils.waitForRunningCompactions(getCluster().getServerContext(), tid,
-          ecids);
+          compactions.keySet());
 
       // Verify that the tmp file are cleaned up
-      Wait.waitFor(() -> FindCompactionTmpFiles
-          .findTempFiles(getCluster().getServerContext(), tid.canonical()).size() == 0);
+      Wait.waitFor(() -> !getCluster().getFileSystem().exists(outputFile));
 
       // If the compaction actually ran it would have filtered data, so lets make sure all the data
       // written is there. This check provides evidence the compaction did not run.
@@ -524,6 +525,69 @@ public class ExternalCompaction_1_IT extends SharedMiniClusterBase {
 
     }
 
+  }
+
+  @Test
+  public void testDeleteTableAndCompactorDies() throws Exception {
+    String table1 = this.getUniqueNames(1)[0];
+    try (AccumuloClient client =
+        Accumulo.newClient().from(getCluster().getClientProperties()).build()) {
+
+      createTable(client, table1, "cs3", 2);
+
+      getCluster().getClusterControl().stopAllServers(ServerType.COMPACTOR);
+      // start a compactor that will not cancel when the table is deleted. This allows testing the
+      // case of table being deleted that has a compaction metadata entry that will not be clean up
+      // by compactor cancellation and can only be cleaned up by the orphaned compaction entry.
+      getCluster().getClusterControl().start(ServerType.COMPACTOR, null, 1,
+          ExternalDoNothingCompactorNoCancel.class);
+
+      // create 10 files, this should cause a system compaction to run
+      for (int i = 0; i < 10; i++) {
+        writeData(client, table1);
+      }
+      verify(client, table1, 1);
+
+      TableId tid = getCluster().getServerContext().getTableId(table1);
+
+      // Wait for the compaction to start by waiting for 1 external compaction column
+      var compactions =
+          ExternalCompactionTestUtils.waitForCompactions(getCluster().getServerContext(), tid);
+
+      assertEquals(1, compactions.size());
+
+      // Verify that a compaction file is created
+      var outputFile = compactions.values().iterator().next().getOutputFile().getPath();
+      log.debug("Waiting for outputFile {} ", outputFile);
+      Wait.waitFor(() -> getCluster().getFileSystem().exists(outputFile));
+
+      // delete the table, this should cause an orphaned compaction entry to be created
+      client.tableOperations().delete(table1);
+      // give dead compaction detector a chance to run, it should not do anything until the
+      // compactor dies
+      UtilWaitThread.sleep(3000);
+      var orphanedCompaction = getCluster().getServerContext().getAmple().orphanedCompactions()
+          .list().findFirst().orElseThrow();
+      assertEquals(compactions.keySet().iterator().next(), orphanedCompaction.id());
+      assertEquals(outputFile, new Path(orphanedCompaction.outputFile()));
+      // The file should not be deleted until the compactor process is killed
+      assertTrue(getCluster().getFileSystem().exists(outputFile));
+
+      // Kill the compactor
+      getCluster().getClusterControl().stop(ServerType.COMPACTOR);
+
+      // The orphaned compaction entry should be deleted and when its deleted it should trigger
+      // deleting the file the compactor was writing.
+      Wait.waitFor(() -> getCluster().getServerContext().getAmple().orphanedCompactions().list()
+          .findAny().isEmpty());
+      // Verify that the compaction file is cleaned up
+      Wait.waitFor(() -> !getCluster().getFileSystem().exists(outputFile));
+    } finally {
+      // Restart the regular compactors
+      getCluster().getClusterControl().stopAllServers(ServerType.COMPACTOR);
+      getCluster().getClusterControl().start(ServerType.COMPACTOR);
+
+    }
   }
 
   @Test
@@ -816,6 +880,14 @@ public class ExternalCompaction_1_IT extends SharedMiniClusterBase {
       compact(client, table1, 2, GROUP6, true);
       verify(client, table1, 2);
 
+      var ctx = getCluster().getServerContext();
+      var tabletMeta = ctx.getAmple().readTablet(new KeyExtent(ctx.getTableId(table1), null, null));
+      assertEquals(1, tabletMeta.getFiles().size());
+      assertNoCompactionMetadata(tabletMeta);
+      var tabletDir = tabletMeta.getFiles().iterator().next().getPath().getParent();
+      // GC should eventually delete any other files in the tablet dir
+      Wait.waitFor(() -> getCluster().getFileSystem().listStatus(tabletDir).length == 1);
+
       IteratorSetting setting = new IteratorSetting(50, "delete", ExtDevNull.class);
       client.tableOperations().attachIterator(table1, setting, EnumSet.of(IteratorScope.majc));
       client.tableOperations().compact(table1, new CompactionConfig().setWait(true));
@@ -824,7 +896,13 @@ public class ExternalCompaction_1_IT extends SharedMiniClusterBase {
         assertFalse(s.iterator().hasNext());
       }
 
-      assertNoCompactionMetadata(getCluster().getServerContext(), table1);
+      // when all data is compacted away the tablet should have no files
+      tabletMeta = ctx.getAmple().readTablet(new KeyExtent(ctx.getTableId(table1), null, null));
+      assertEquals(0, tabletMeta.getFiles().size());
+      assertNoCompactionMetadata(tabletMeta);
+
+      // the empty file created by the compaction should eventually be deleted by GC
+      Wait.waitFor(() -> getCluster().getFileSystem().listStatus(tabletDir).length == 0);
 
       // We need to cancel the compaction or delete the table here because we initiate a user
       // compaction above in the test. Even though the external compaction was cancelled
