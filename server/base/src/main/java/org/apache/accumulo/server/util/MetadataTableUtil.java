@@ -60,12 +60,16 @@ import org.apache.accumulo.core.lock.ServiceLock;
 import org.apache.accumulo.core.metadata.StoredTabletFile;
 import org.apache.accumulo.core.metadata.SystemTables;
 import org.apache.accumulo.core.metadata.schema.Ample;
+import org.apache.accumulo.core.metadata.schema.CompactionMetadata;
 import org.apache.accumulo.core.metadata.schema.DataFileValue;
+import org.apache.accumulo.core.metadata.schema.ExternalCompactionId;
 import org.apache.accumulo.core.metadata.schema.MetadataSchema;
+import org.apache.accumulo.core.metadata.schema.MetadataSchema.OrphanedCompactionSection;
 import org.apache.accumulo.core.metadata.schema.MetadataSchema.TabletsSection;
 import org.apache.accumulo.core.metadata.schema.MetadataSchema.TabletsSection.ClonedColumnFamily;
 import org.apache.accumulo.core.metadata.schema.MetadataSchema.TabletsSection.CurrentLocationColumnFamily;
 import org.apache.accumulo.core.metadata.schema.MetadataSchema.TabletsSection.DataFileColumnFamily;
+import org.apache.accumulo.core.metadata.schema.MetadataSchema.TabletsSection.ExternalCompactionColumnFamily;
 import org.apache.accumulo.core.metadata.schema.MetadataSchema.TabletsSection.LastLocationColumnFamily;
 import org.apache.accumulo.core.metadata.schema.MetadataSchema.TabletsSection.ServerColumnFamily;
 import org.apache.accumulo.core.metadata.schema.MetadataSchema.TmpDeletesSection;
@@ -121,18 +125,29 @@ public class MetadataTableUtil {
 
         ms.fetchColumnFamily(DataFileColumnFamily.NAME);
         ServerColumnFamily.DIRECTORY_COLUMN.fetch(ms);
+        ms.fetchColumnFamily(ExternalCompactionColumnFamily.NAME);
 
         for (Entry<Key,Value> cell : ms) {
           Key key = cell.getKey();
 
-          if (key.getColumnFamily().equals(DataFileColumnFamily.NAME)) {
+          var family = key.getColumnFamily();
+
+          if (family.equals(DataFileColumnFamily.NAME)) {
             StoredTabletFile stf = new StoredTabletFile(key.getColumnQualifierData().toString());
             bw.addMutation(TmpDeletesSection.insert(tableId, GcCandidate.forTabletFile(stf)));
-          }
-
-          if (ServerColumnFamily.DIRECTORY_COLUMN.hasColumns(key)) {
+          } else if (ServerColumnFamily.DIRECTORY_COLUMN.hasColumns(key)) {
             bw.addMutation(TmpDeletesSection.insert(tableId,
                 GcCandidate.forTabletDir(tableId, cell.getValue().toString())));
+          } else if (family.equals(ExternalCompactionColumnFamily.NAME)) {
+            var ecid = ExternalCompactionId.of(key.getColumnQualifierData().toString());
+            var outputFile = CompactionMetadata.fromJson(cell.getValue().toString()).getOutputFile()
+                .getNormalizedPathStr();
+            // Add an orphaned compaction marker to delete the file for the compaction when its no
+            // longer running. Its ok to add the orphaned marker before deleting the compaction
+            // entry because earlier an operation id was added to the tablet that will prevent the
+            // compaction from committing.
+            bw.addMutation(OrphanedCompactionSection
+                .mutation(new Ample.OrphanedCompaction(ecid, tableId, outputFile)));
           }
         }
 

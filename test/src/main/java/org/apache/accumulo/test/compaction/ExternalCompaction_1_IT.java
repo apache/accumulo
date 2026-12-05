@@ -108,6 +108,7 @@ import org.apache.accumulo.core.metadata.schema.MetadataSchema;
 import org.apache.accumulo.core.metadata.schema.TabletMetadata;
 import org.apache.accumulo.core.spi.compaction.CompactionKind;
 import org.apache.accumulo.core.spi.compaction.SimpleCompactionDispatcher;
+import org.apache.accumulo.core.util.UtilWaitThread;
 import org.apache.accumulo.manager.tableOps.AbstractFateOperation;
 import org.apache.accumulo.manager.tableOps.FateEnv;
 import org.apache.accumulo.minicluster.ServerType;
@@ -524,6 +525,69 @@ public class ExternalCompaction_1_IT extends SharedMiniClusterBase {
 
     }
 
+  }
+
+  @Test
+  public void testDeleteTableAndCompactorDies() throws Exception {
+    String table1 = this.getUniqueNames(1)[0];
+    try (AccumuloClient client =
+        Accumulo.newClient().from(getCluster().getClientProperties()).build()) {
+
+      createTable(client, table1, "cs3", 2);
+
+      getCluster().getClusterControl().stopAllServers(ServerType.COMPACTOR);
+      // start a compactor that will not cancel when the table is deleted. This allows testing the
+      // case of table being deleted that has a compaction metadata entry that will not be clean up
+      // by compactor cancellation and can only be cleaned up by the orphaned compaction entry.
+      getCluster().getClusterControl().start(ServerType.COMPACTOR, null, 1,
+          ExternalDoNothingCompactorNoCancel.class);
+
+      // create 10 files, this should cause a system compaction to run
+      for (int i = 0; i < 10; i++) {
+        writeData(client, table1);
+      }
+      verify(client, table1, 1);
+
+      TableId tid = getCluster().getServerContext().getTableId(table1);
+
+      // Wait for the compaction to start by waiting for 1 external compaction column
+      var compactions =
+          ExternalCompactionTestUtils.waitForCompactions(getCluster().getServerContext(), tid);
+
+      assertEquals(1, compactions.size());
+
+      // Verify that a compaction file is created
+      var outputFile = compactions.values().iterator().next().getOutputFile().getPath();
+      log.debug("Waiting for outputFile {} ", outputFile);
+      Wait.waitFor(() -> getCluster().getFileSystem().exists(outputFile));
+
+      // delete the table, this should cause an orphaned compaction entry to be created
+      client.tableOperations().delete(table1);
+      // give dead compaction detector a chance to run, it should not do anything until the
+      // compactor dies
+      UtilWaitThread.sleep(3000);
+      var orphanedCompaction = getCluster().getServerContext().getAmple().orphanedCompactions()
+          .list().findFirst().orElseThrow();
+      assertEquals(compactions.keySet().iterator().next(), orphanedCompaction.id());
+      assertEquals(outputFile, new Path(orphanedCompaction.outputFile()));
+      // The file should not be deleted until the compactor process is killed
+      assertTrue(getCluster().getFileSystem().exists(outputFile));
+
+      // Kill the compactor
+      getCluster().getClusterControl().stop(ServerType.COMPACTOR);
+
+      // The orphaned compaction entry should be deleted and when its deleted it should trigger
+      // deleting the file the compactor was writing.
+      Wait.waitFor(() -> getCluster().getServerContext().getAmple().orphanedCompactions().list()
+          .findAny().isEmpty());
+      // Verify that the compaction file is cleaned up
+      Wait.waitFor(() -> !getCluster().getFileSystem().exists(outputFile));
+    } finally {
+      // Restart the regular compactors
+      getCluster().getClusterControl().stopAllServers(ServerType.COMPACTOR);
+      getCluster().getClusterControl().start(ServerType.COMPACTOR);
+
+    }
   }
 
   @Test
