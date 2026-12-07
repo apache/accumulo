@@ -65,13 +65,22 @@ public class MultipleManagerStartupWaitIT extends ConfigurableMacBase {
         startError.set(e);
       }
     });
+    clusterThread.setName("Mini cluster setup");
     clusterThread.start();
 
     // Wait a few seconds for processes to start
     // ServiceLock is set during start after starting
     // the processes and before verifyUp is called.-
     Wait.waitFor(() -> getCluster() != null);
-    Wait.waitFor(() -> getCluster().getServerContext() != null);
+    Wait.waitFor(() -> {
+      try {
+        return getCluster().getServerContext() != null;
+      }catch(IllegalStateException ise){
+        // Getting the server context may fail if accumulo is not yet initialized
+        log.debug("Failed to get cluster server context", ise);
+        return false;
+      }
+    }, Wait.MAX_WAIT_MILLIS, 1000);
     Wait.waitFor(() -> getCluster().getServerContext().getServiceLock() != null);
 
     // One Manager should be up and have acquired the assistant manager lock
