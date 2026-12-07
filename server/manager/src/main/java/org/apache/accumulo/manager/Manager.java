@@ -942,8 +942,8 @@ public class Manager extends AbstractServer
       }
     }
     for (DataLevel level : List.of(DataLevel.METADATA, DataLevel.USER)) {
-      try (var scanner = context.createScanner(level.metaTable(), Authorizations.EMPTY)) {
-        scanner.setRange(TabletsSection.getRange());
+      try (var scanner = context.createBatchScanner(level.metaTable(), Authorizations.EMPTY, 16)) {
+        scanner.setRanges(List.of(TabletsSection.getRange()));
         scanner.fetchColumnFamily(LogColumnFamily.NAME);
         for (var entry : scanner) {
           referencedIds.add(LogEntry.getProviderIdFromMetadata(entry.getKey()));

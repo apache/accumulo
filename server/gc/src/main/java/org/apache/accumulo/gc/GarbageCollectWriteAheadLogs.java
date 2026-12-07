@@ -182,13 +182,13 @@ public class GarbageCollectWriteAheadLogs {
       try (Scope scope = span4.makeCurrent()) {
 
         logsState.keySet().retainAll(uuidToTServer.keySet());
-        count = removeFiles(logsState.values(), status);
+        count = removeWALFiles(logsState.values(), status);
 
         removeStop = System.currentTimeMillis();
         log.info(String.format("%d total logs removed from %d servers in %.2f seconds", count,
             logsByServer.size(), (removeStop - logEntryScanStop) / 1000.));
 
-        count = removeFiles(recoveryLogs.values());
+        count = removeRecoveryLogFiles(recoveryLogs.values());
         log.info("{} recovery logs removed", count);
       } catch (Exception e) {
         TraceUtil.setException(span4, e, true);
@@ -243,8 +243,8 @@ public class GarbageCollectWriteAheadLogs {
     return result;
   }
 
-  private Future<?> removeFile(ExecutorService deleteThreadPool, Path path, AtomicLong counter,
-      String msg) {
+  private Future<?> removeRecoveryLogFile(ExecutorService deleteThreadPool, Path path,
+      AtomicLong counter, String msg) {
     return deleteThreadPool.submit(() -> {
       try {
         log.debug(msg);
@@ -260,7 +260,7 @@ public class GarbageCollectWriteAheadLogs {
     });
   }
 
-  private long removeFiles(Collection<WalStatePath> collection, final GCStatus status) {
+  private long removeWALFiles(Collection<WalStatePath> collection, final GCStatus status) {
 
     final ExecutorService deleteThreadPool = ThreadPools.getServerThreadPools()
         .createExecutorService(context.getConfiguration(), Property.GC_DELETE_WAL_THREADS);
@@ -314,7 +314,7 @@ public class GarbageCollectWriteAheadLogs {
     return counter.get();
   }
 
-  private long removeFiles(Collection<Path> values) {
+  private long removeRecoveryLogFiles(Collection<Path> values) {
 
     final ExecutorService deleteThreadPool = ThreadPools.getServerThreadPools()
         .createExecutorService(context.getConfiguration(), Property.GC_DELETE_WAL_THREADS);
@@ -323,8 +323,8 @@ public class GarbageCollectWriteAheadLogs {
 
     try {
       for (Path path : values) {
-        futures.put(path,
-            removeFile(deleteThreadPool, path, counter, "Removing recovery log " + path));
+        futures.put(path, removeRecoveryLogFile(deleteThreadPool, path, counter,
+            "Removing recovery log " + path));
       }
 
       while (!futures.isEmpty()) {
