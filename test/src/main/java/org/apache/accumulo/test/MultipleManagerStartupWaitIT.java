@@ -75,7 +75,7 @@ public class MultipleManagerStartupWaitIT extends ConfigurableMacBase {
     Wait.waitFor(() -> {
       try {
         return getCluster().getServerContext() != null;
-      }catch(IllegalStateException ise){
+      } catch (IllegalStateException ise) {
         // Getting the server context may fail if accumulo is not yet initialized
         log.debug("Failed to get cluster server context", ise);
         return false;
