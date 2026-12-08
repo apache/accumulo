@@ -679,5 +679,11 @@ public class MetadataSchema {
           + rc.outputFile();
 
     }
+
+    public static Mutation mutation(Ample.OrphanedCompaction rc) {
+      Mutation m = new Mutation(encodeRow(rc));
+      m.put("", "", "");
+      return m;
+    }
   }
 }
