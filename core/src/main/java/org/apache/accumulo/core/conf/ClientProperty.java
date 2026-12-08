@@ -239,8 +239,8 @@ public enum ClientProperty {
   }
 
   public int getThreads(Properties properties) {
-    checkState(getType() == PropertyType.THREAD_COUNT,
-        "Invalid type setting bytes. Type must be " + PropertyType.THREAD_COUNT + ", not " + getType());
+    checkState(getType() == PropertyType.THREAD_COUNT, "Invalid type setting bytes. Type must be "
+        + PropertyType.THREAD_COUNT + ", not " + getType());
     String value = getValue(properties);
     return ConfigurationTypeHelper.getNumThreads(value);
   }
