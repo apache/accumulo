@@ -21,7 +21,6 @@ package org.apache.accumulo.server.rpc;
 import org.apache.accumulo.core.clientImpl.thrift.ClientService;
 import org.apache.accumulo.core.compaction.thrift.CompactionCoordinatorService;
 import org.apache.accumulo.core.compaction.thrift.CompactorService;
-import org.apache.accumulo.core.gc.thrift.GCMonitorService;
 import org.apache.accumulo.core.manager.thrift.FateService;
 import org.apache.accumulo.core.manager.thrift.FateWorkerService;
 import org.apache.accumulo.core.manager.thrift.ManagerClientService;
@@ -77,8 +76,8 @@ public class ThriftProcessorTypes<C extends TServiceClient> extends ThriftClient
   private static final ThriftProcessorTypes<FateService.Client> FATE =
       new ThriftProcessorTypes<>(ThriftClientTypes.FATE);
 
-  private static final ThriftProcessorTypes<GCMonitorService.Client> GC =
-      new ThriftProcessorTypes<>(ThriftClientTypes.GC);
+  // private static final ThriftProcessorTypes<GCMonitorService.Client> GC =
+  // new ThriftProcessorTypes<>(ThriftClientTypes.GC);
 
   private static final ThriftProcessorTypes<ManagerClientService.Client> MANAGER =
       new ThriftProcessorTypes<>(ThriftClientTypes.MANAGER);
@@ -118,13 +117,11 @@ public class ThriftProcessorTypes<C extends TServiceClient> extends ThriftClient
   }
 
   public static TMultiplexedProcessor getGcTProcessor(ServerProcessService.Iface processHandler,
-      GCMonitorService.Iface serviceHandler, ServerContext context) {
+      ServerContext context) {
     TMultiplexedProcessor muxProcessor = new TMultiplexedProcessor();
     muxProcessor.registerProcessor(SERVER_PROCESS.getServiceName(),
         SERVER_PROCESS.getTProcessor(ServerProcessService.Processor.class,
             ServerProcessService.Iface.class, processHandler, context));
-    muxProcessor.registerProcessor(GC.getServiceName(), GC.getTProcessor(
-        GCMonitorService.Processor.class, GCMonitorService.Iface.class, serviceHandler, context));
     return muxProcessor;
   }
 
