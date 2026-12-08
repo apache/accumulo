@@ -29,35 +29,33 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 
 import org.apache.accumulo.core.client.BatchWriter;
-import org.apache.accumulo.core.client.IteratorSetting;
 import org.apache.accumulo.core.client.MutationsRejectedException;
 import org.apache.accumulo.core.client.Scanner;
 import org.apache.accumulo.core.client.TableNotFoundException;
 import org.apache.accumulo.core.data.Mutation;
 import org.apache.accumulo.core.data.Range;
-import org.apache.accumulo.core.data.TableId;
 import org.apache.accumulo.core.data.Value;
 import org.apache.accumulo.core.dataImpl.KeyExtent;
 import org.apache.accumulo.core.fate.FateId;
 import org.apache.accumulo.core.gc.GcCandidate;
-import org.apache.accumulo.core.gc.ReferenceFile;
 import org.apache.accumulo.core.metadata.RootTable;
 import org.apache.accumulo.core.metadata.ScanServerRefStore;
 import org.apache.accumulo.core.metadata.StoredTabletFile;
 import org.apache.accumulo.core.metadata.SystemTables;
-import org.apache.accumulo.core.metadata.ValidationUtil;
 import org.apache.accumulo.core.metadata.schema.Ample;
 import org.apache.accumulo.core.metadata.schema.AmpleImpl;
+import org.apache.accumulo.core.metadata.schema.MetadataSchema;
 import org.apache.accumulo.core.metadata.schema.MetadataSchema.BlipSection;
 import org.apache.accumulo.core.metadata.schema.MetadataSchema.DeletesSection;
 import org.apache.accumulo.core.security.Authorizations;
 import org.apache.accumulo.server.ServerContext;
-import org.apache.hadoop.io.Text;
+import org.apache.hadoop.fs.Path;
 import org.apache.zookeeper.KeeperException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.google.common.annotations.VisibleForTesting;
+import com.google.common.base.Preconditions;
 
 public class ServerAmpleImpl extends AmpleImpl implements Ample {
 
@@ -129,35 +127,26 @@ public class ServerAmpleImpl extends AmpleImpl implements Ample {
   }
 
   @Override
-  public void putGcCandidates(TableId tableId, Collection<StoredTabletFile> candidates) {
-
-    if (SystemTables.ROOT.tableId().equals(tableId)) {
-      mutateRootGcCandidates(rgcc -> rgcc.add(candidates.stream()));
-      return;
-    }
-
-    try (BatchWriter writer = context.createBatchWriter(getMetaTable(DataLevel.of(tableId)))) {
-      for (StoredTabletFile file : candidates) {
-        writer.addMutation(createDeleteMutation(file));
-      }
-    } catch (MutationsRejectedException | TableNotFoundException e) {
-      throw new IllegalStateException(e);
-    }
+  public void putGcCandidates(DataLevel dataLevel, Collection<StoredTabletFile> candidates) {
+    putGcFileAndDirCandidates(dataLevel,
+        candidates.stream().map(GcCandidate::forTabletFile).toList());
   }
 
   @Override
-  public void putGcFileAndDirCandidates(TableId tableId, Collection<ReferenceFile> candidates) {
+  public void putGcFileAndDirCandidates(DataLevel dataLevel, Collection<GcCandidate> candidates) {
 
-    if (DataLevel.of(tableId) == DataLevel.ROOT) {
+    if (dataLevel == DataLevel.ROOT) {
       // Directories are unexpected for the root tablet, so convert to stored tablet file
+      Preconditions.checkState(
+          candidates.stream().allMatch(gcc -> gcc.getType() == GcCandidate.Type.TABLET_FILE));
       mutateRootGcCandidates(rgcc -> rgcc.add(candidates.stream()
-          .map(reference -> StoredTabletFile.of(URI.create(reference.getMetadataPath())))));
+          .map(candidate -> StoredTabletFile.of(URI.create(candidate.getPath())))));
       return;
     }
 
-    try (BatchWriter writer = context.createBatchWriter(getMetaTable(DataLevel.of(tableId)))) {
+    try (BatchWriter writer = context.createBatchWriter(getMetaTable(dataLevel))) {
       for (var fileOrDir : candidates) {
-        writer.addMutation(createDeleteMutation(fileOrDir));
+        writer.addMutation(MetadataSchema.DeletesSection.createDeleteMutation(fileOrDir));
       }
     } catch (MutationsRejectedException | TableNotFoundException e) {
       throw new IllegalStateException(e);
@@ -165,11 +154,11 @@ public class ServerAmpleImpl extends AmpleImpl implements Ample {
   }
 
   @Override
-  public void addBulkLoadInProgressFlag(String path, FateId fateId) {
+  public void addBulkLoadInProgressFlag(Path bulkLoadDir, FateId fateId) {
 
     // Bulk Import operations are not supported on the metadata table, so no entries will ever be
     // required on the root table.
-    Mutation m = new Mutation(BlipSection.getRowPrefix() + path);
+    Mutation m = new Mutation(BlipSection.getRowPrefix() + bulkLoadDir.toString());
     m.put(EMPTY_TEXT, EMPTY_TEXT, new Value(fateId.canonical()));
 
     try (BatchWriter bw = context.createBatchWriter(SystemTables.METADATA.tableName())) {
@@ -180,11 +169,11 @@ public class ServerAmpleImpl extends AmpleImpl implements Ample {
   }
 
   @Override
-  public void removeBulkLoadInProgressFlag(String path) {
+  public void removeBulkLoadInProgressFlag(Path bulkLoadDir) {
 
     // Bulk Import operations are not supported on the metadata table, so no entries will ever be
     // required on the root table.
-    Mutation m = new Mutation(BlipSection.getRowPrefix() + path);
+    Mutation m = new Mutation(BlipSection.getRowPrefix() + bulkLoadDir.toString());
     m.putDelete(EMPTY_TEXT, EMPTY_TEXT);
 
     try (BatchWriter bw = context.createBatchWriter(SystemTables.METADATA.tableName())) {
@@ -254,30 +243,20 @@ public class ServerAmpleImpl extends AmpleImpl implements Ample {
         throw new IllegalStateException(e);
       }
       scanner.setRange(range);
-      scanner.addScanIterator(new IteratorSetting(25, "gcCandidate", GcCandidateFilter.class));
-      return scanner.stream()
-          .map(
-              entry -> new GcCandidate(DeletesSection.decodeRow(entry.getKey().getRow().toString()),
-                  entry.getKey().getTimestamp()))
-          .iterator();
+      return scanner.stream().<GcCandidate>mapMulti((entry, consumer) -> {
+        try {
+          var candidate =
+              GcCandidate.forType(DeletesSection.decodeRow(entry.getKey().getRow().toString()),
+                  entry.getKey().getTimestamp(),
+                  DeletesSection.decodeType(entry.getValue().toString()));
+          consumer.accept(candidate);
+        } catch (RuntimeException e) {
+          log.warn("Ignoring invalid deletion candidate : {}", entry, e);
+        }
+      }).iterator();
     } else {
       throw new IllegalArgumentException();
     }
-  }
-
-  @Override
-  public Mutation createDeleteMutation(ReferenceFile tabletFilePathToRemove) {
-    return createDelMutation(ValidationUtil.validate(tabletFilePathToRemove).getMetadataPath());
-  }
-
-  public Mutation createDeleteMutation(StoredTabletFile pathToRemove) {
-    return createDelMutation(pathToRemove.getMetadataPath());
-  }
-
-  private Mutation createDelMutation(String path) {
-    Mutation delFlag = new Mutation(new Text(DeletesSection.encodeRow(path)));
-    delFlag.put(EMPTY_TEXT, EMPTY_TEXT, DeletesSection.SkewedKeyValue.NAME);
-    return delFlag;
   }
 
   @Override

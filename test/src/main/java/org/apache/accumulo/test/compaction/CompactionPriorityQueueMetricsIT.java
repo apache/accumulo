@@ -24,7 +24,6 @@ import static org.apache.accumulo.core.metrics.Metric.COMPACTOR_JOB_PRIORITY_QUE
 import static org.apache.accumulo.core.metrics.Metric.COMPACTOR_JOB_PRIORITY_QUEUE_JOBS_REJECTED;
 import static org.apache.accumulo.core.metrics.Metric.COMPACTOR_JOB_PRIORITY_QUEUE_JOBS_SIZE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.math.BigInteger;
@@ -38,7 +37,6 @@ import java.util.Map;
 import java.util.SortedSet;
 import java.util.TreeSet;
 import java.util.concurrent.LinkedBlockingQueue;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.apache.accumulo.core.client.Accumulo;
 import org.apache.accumulo.core.client.AccumuloClient;
@@ -68,7 +66,6 @@ import org.apache.accumulo.core.spi.compaction.SimpleCompactionDispatcher;
 import org.apache.accumulo.core.spi.crypto.NoCryptoServiceFactory;
 import org.apache.accumulo.core.util.UtilWaitThread;
 import org.apache.accumulo.core.util.compaction.CompactionJobPrioritizer;
-import org.apache.accumulo.core.util.threads.Threads;
 import org.apache.accumulo.minicluster.MemoryUnit;
 import org.apache.accumulo.minicluster.ServerType;
 import org.apache.accumulo.miniclusterImpl.MiniAccumuloConfigImpl;
@@ -113,8 +110,7 @@ public class CompactionPriorityQueueMetricsIT extends SharedMiniClusterBase {
 
   // Metrics collector Thread
   final LinkedBlockingQueue<TestStatsDSink.Metric> queueMetrics = new LinkedBlockingQueue<>();
-  final AtomicBoolean shutdownTailer = new AtomicBoolean(false);
-  Thread metricsTailer;
+  TestStatsDSink.Tailer metricsTailer;
 
   @BeforeEach
   public void setupMetricsTest() throws Exception {
@@ -140,28 +136,13 @@ public class CompactionPriorityQueueMetricsIT extends SharedMiniClusterBase {
       rootPath = getCluster().getTemporaryPath().toString();
     }
     queueMetrics.clear();
-    shutdownTailer.set(false);
-    metricsTailer = Threads.createNonCriticalThread("metric-tailer", () -> {
-      while (!shutdownTailer.get()) {
-        List<String> statsDMetrics = sink.getLines();
-        for (String s : statsDMetrics) {
-          if (shutdownTailer.get()) {
-            break;
-          }
-          if (s.startsWith("accumulo.compaction.queue")) {
-            queueMetrics.add(TestStatsDSink.parseStatsDMetric(s));
-          }
-        }
-      }
-    });
-    metricsTailer.start();
+    metricsTailer = sink.tail("accumulo.compaction.queue", queueMetrics::add);
   }
 
   @AfterEach
   public void teardownMetricsTest() throws Exception {
-    shutdownTailer.set(true);
     if (metricsTailer != null) {
-      metricsTailer.join();
+      metricsTailer.close();
     }
   }
 
@@ -341,7 +322,23 @@ public class CompactionPriorityQueueMetricsIT extends SharedMiniClusterBase {
     boolean sawMetricsQ1 = false;
     boolean sawMetricsQ1Size = false;
 
-    while (!sawMetricsQ1 || !sawMetricsQ1Size) {
+    // Set lowest priority to the lowest possible system compaction priority
+    long lowestPriority = Short.MIN_VALUE;
+    long rejectedCount = 0L;
+
+    boolean sawQueues = false;
+
+    // Priority is the file counts + number of compactions for that tablet.
+    // The lowestPriority job in the queue should have been
+    // at least 1 count higher than the highest file count.
+    TableId tid = context.getTableId(tableName);
+    short highestFileCountPrio =
+        CompactionJobPrioritizer.createPriority(getCluster().getServerContext().getNamespaceId(tid),
+            tid, CompactionKind.USER, (int) highestFileCount, 0,
+            context.getTableConfiguration(tid).getCount(Property.TABLE_FILE_MAX));
+
+    while (!sawMetricsQ1 || !sawMetricsQ1Size || rejectedCount == 0 || !sawQueues
+        || lowestPriority <= highestFileCountPrio) {
       while (!queueMetrics.isEmpty()) {
         var qm = queueMetrics.take();
         if (qm.getName().contains(COMPACTOR_JOB_PRIORITY_QUEUE_JOBS_QUEUED.getName())
@@ -356,49 +353,23 @@ public class CompactionPriorityQueueMetricsIT extends SharedMiniClusterBase {
             sawMetricsQ1Size = true;
           }
         }
+        if (qm.getName().contains(COMPACTOR_JOB_PRIORITY_QUEUE_JOBS_REJECTED.getName())
+            && qm.getTags().containsValue(QUEUE1_METRIC_LABEL)) {
+          // micrometer FunctionCounter, statsd only sends per-poll deltas, so sum
+          rejectedCount += Long.parseLong(qm.getValue());
+        } else if (qm.getName().contains(COMPACTOR_JOB_PRIORITY_QUEUE_JOBS_PRIORITY.getName())
+            && qm.getTags().containsValue(QUEUE1_METRIC_LABEL)) {
+          lowestPriority = Math.max(lowestPriority, Long.parseLong(qm.getValue()));
+        } else if (qm.getName().contains(COMPACTOR_JOB_PRIORITY_QUEUES.getName())) {
+          sawQueues = true;
+        } else {
+          log.debug("{}", qm);
+        }
       }
 
       // If metrics are not found in the queue, sleep until the next poll.
       UtilWaitThread.sleep(TestStatsDRegistryFactory.pollingFrequency.toMillis());
     }
-
-    // Set lowest priority to the lowest possible system compaction priority
-    long lowestPriority = Short.MIN_VALUE;
-    long rejectedCount = 0L;
-
-    boolean sawQueues = false;
-    // An empty queue means that the last known value is the most recent.
-    while (!queueMetrics.isEmpty()) {
-      var metric = queueMetrics.take();
-      if (metric.getName().contains(COMPACTOR_JOB_PRIORITY_QUEUE_JOBS_REJECTED.getName())
-          && metric.getTags().containsValue(QUEUE1_METRIC_LABEL)) {
-        rejectedCount = Long.parseLong(metric.getValue());
-      } else if (metric.getName().contains(COMPACTOR_JOB_PRIORITY_QUEUE_JOBS_PRIORITY.getName())
-          && metric.getTags().containsValue(QUEUE1_METRIC_LABEL)) {
-        lowestPriority = Math.max(lowestPriority, Long.parseLong(metric.getValue()));
-      } else if (metric.getName().contains(COMPACTOR_JOB_PRIORITY_QUEUES.getName())) {
-        sawQueues = true;
-      } else {
-        log.debug("{}", metric);
-      }
-    }
-
-    // Confirm metrics were generated and in some cases, validate contents.
-    assertTrue(rejectedCount > 0L);
-
-    // Priority is the file counts + number of compactions for that tablet.
-    // The lowestPriority job in the queue should have been
-    // at least 1 count higher than the highest file count.
-    TableId tid = context.getTableId(tableName);
-    short highestFileCountPrio =
-        CompactionJobPrioritizer.createPriority(getCluster().getServerContext().getNamespaceId(tid),
-            tid, CompactionKind.USER, (int) highestFileCount, 0,
-            context.getTableConfiguration(tid).getCount(Property.TABLE_FILE_MAX));
-    assertTrue(lowestPriority > highestFileCountPrio,
-        lowestPriority + " " + highestFileCount + " " + highestFileCountPrio);
-
-    // Multiple Queues have been created
-    assertTrue(sawQueues);
 
     // Start Compactors
     getCluster().getConfig().getClusterServerConfiguration().addCompactorResourceGroup(QUEUE1, 1);

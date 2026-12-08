@@ -56,8 +56,10 @@ import org.apache.accumulo.core.conf.ConfigurationCopy;
 import org.apache.accumulo.core.conf.Property;
 import org.apache.accumulo.core.data.Key;
 import org.apache.accumulo.core.data.Mutation;
+import org.apache.accumulo.core.data.ResourceGroupId;
 import org.apache.accumulo.core.data.TableId;
 import org.apache.accumulo.core.data.Value;
+import org.apache.accumulo.core.metadata.schema.CompactionMetadata;
 import org.apache.accumulo.core.metadata.schema.ExternalCompactionId;
 import org.apache.accumulo.core.metadata.schema.TabletMetadata;
 import org.apache.accumulo.core.metadata.schema.TabletMetadata.ColumnType;
@@ -244,6 +246,12 @@ public class ExternalCompactionTestUtils {
     coreSite.set("fs.file.impl", RawLocalFileSystem.class.getName());
   }
 
+  public static Set<ResourceGroupId> getExpectedGroups() {
+    return Set.of(ResourceGroupId.DEFAULT, ResourceGroupId.of(GROUP1), ResourceGroupId.of(GROUP2),
+        ResourceGroupId.of(GROUP3), ResourceGroupId.of(GROUP4), ResourceGroupId.of(GROUP5),
+        ResourceGroupId.of(GROUP6), ResourceGroupId.of(GROUP7), ResourceGroupId.of(GROUP8));
+  }
+
   public static Map<String,TExternalCompaction> getRunningCompactions(ClientContext context) {
     Map<String,TExternalCompaction> running = new HashMap<>();
     try {
@@ -265,17 +273,19 @@ public class ExternalCompactionTestUtils {
 
   public static Set<ExternalCompactionId> waitForCompactionStartAndReturnEcids(ServerContext ctx,
       TableId tid) {
-    Set<ExternalCompactionId> ecids = new HashSet<>();
-    do {
-      try (TabletsMetadata tm =
+    return waitForCompactions(ctx, tid).keySet();
+  }
+
+  public static Map<ExternalCompactionId,CompactionMetadata> waitForCompactions(ServerContext ctx,
+      TableId tid) {
+    return Wait.waitUntil(() -> {
+      try (TabletsMetadata tablets =
           ctx.getAmple().readTablets().forTable(tid).fetch(ColumnType.ECOMP).build()) {
-        tm.stream().flatMap(t -> t.getExternalCompactions().keySet().stream()).forEach(ecids::add);
+        Map<ExternalCompactionId,CompactionMetadata> all = new HashMap<>();
+        tablets.forEach(tm -> all.putAll(tm.getExternalCompactions()));
+        return all.isEmpty() ? null : all;
       }
-      if (ecids.isEmpty()) {
-        UtilWaitThread.sleep(50);
-      }
-    } while (ecids.isEmpty());
-    return ecids;
+    }, 600_000, 50);
   }
 
   public static long countTablets(ServerContext ctx, String tableName,

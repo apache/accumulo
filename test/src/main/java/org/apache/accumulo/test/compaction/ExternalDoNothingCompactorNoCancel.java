@@ -16,18 +16,24 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-package org.apache.accumulo.server.metadata;
+package org.apache.accumulo.test.compaction;
 
-import org.apache.accumulo.core.data.Key;
-import org.apache.accumulo.core.data.Value;
-import org.apache.accumulo.core.iterators.Filter;
-import org.apache.accumulo.core.metadata.schema.MetadataSchema.DeletesSection.SkewedKeyValue;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 
-public class GcCandidateFilter extends Filter {
+import org.apache.accumulo.core.cli.ServerOpts;
 
-  @Override
-  public boolean accept(Key k, Value v) {
-    return v.equals(SkewedKeyValue.NAME);
+public class ExternalDoNothingCompactorNoCancel extends ExternalDoNothingCompactor {
+  ExternalDoNothingCompactorNoCancel(ServerOpts opts, String[] args) {
+    super(opts, args);
   }
 
+  @Override
+  protected void startCancelChecker(ScheduledThreadPoolExecutor schedExecutor,
+      long timeBetweenChecks) {}
+
+  public static void main(String[] args) throws Exception {
+    try (var compactor = new ExternalDoNothingCompactorNoCancel(new ServerOpts(), args)) {
+      compactor.runServer();
+    }
+  }
 }

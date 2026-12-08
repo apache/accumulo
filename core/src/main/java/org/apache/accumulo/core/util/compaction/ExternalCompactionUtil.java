@@ -25,6 +25,7 @@ import static org.apache.accumulo.core.util.threads.ThreadPoolNames.COMPACTOR_RU
 import static org.apache.accumulo.core.util.threads.ThreadPoolNames.COMPACTOR_RUNNING_COMPACTION_IDS_POOL;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -37,6 +38,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 import org.apache.accumulo.core.client.admin.servers.ServerId;
 import org.apache.accumulo.core.clientImpl.ClientContext;
@@ -189,7 +191,7 @@ public class ExternalCompactionUtil {
   }
 
   private static ExternalCompactionId getRunningCompactionId(HostAndPort compactorAddr,
-      ClientContext context) {
+      ClientContext context, Set<HostAndPort> unresponsive) {
     CompactorService.Client client = null;
     try {
       client = ThriftUtil.getClient(ThriftClientTypes.COMPACTOR, compactorAddr, context);
@@ -199,6 +201,7 @@ public class ExternalCompactionUtil {
       }
     } catch (TException e) {
       LOG.debug("Failed to contact compactor {}", compactorAddr, e);
+      unresponsive.add(compactorAddr);
     } finally {
       ThriftUtil.returnClient(client, context);
     }
@@ -223,6 +226,12 @@ public class ExternalCompactionUtil {
     }
   }
 
+  public static List<ServerId> getCompactionsRunningOnCompactors(ClientContext context,
+      ExecutorService executor, Consumer<TExternalCompaction> consumer)
+      throws InterruptedException {
+    return getCompactionsRunningOnCompactors(context, executor, rg -> true, consumer);
+  }
+
   /**
    * This method returns information from the Compactors about the job that is currently running.
    *
@@ -232,12 +241,12 @@ public class ExternalCompactionUtil {
    * @return list of compactor addresses where RPC failed
    */
   public static List<ServerId> getCompactionsRunningOnCompactors(ClientContext context,
-      ExecutorService executor, Consumer<TExternalCompaction> consumer)
-      throws InterruptedException {
+      ExecutorService executor, Predicate<ResourceGroupId> rgPredicate,
+      Consumer<TExternalCompaction> consumer) throws InterruptedException {
 
     final List<ServerId> failures = new ArrayList<>();
-    final Set<ServerId> compactors =
-        context.instanceOperations().getServers(ServerId.Type.COMPACTOR);
+    final Set<ServerId> compactors = context.instanceOperations()
+        .getServers(ServerId.Type.COMPACTOR, rgPredicate, (host, port) -> true);
     final List<RpcFuture<TExternalCompaction>> rcFutures = new ArrayList<>(compactors.size());
 
     try {
@@ -283,17 +292,21 @@ public class ExternalCompactionUtil {
     }
   }
 
-  public static Set<ExternalCompactionId>
-      getCompactionIdsRunningOnCompactors(ClientContext context) {
+  public record CompactorsRunningSet(Set<ExternalCompactionId> running,
+      Set<HostAndPort> unresponsive) {
+  }
+
+  public static CompactorsRunningSet getCompactionIdsRunningOnCompactors(ClientContext context) {
     final ExecutorService executor = ThreadPools.getServerThreadPools()
         .getPoolBuilder(COMPACTOR_RUNNING_COMPACTION_IDS_POOL).numCoreThreads(16).build();
 
+    Set<HostAndPort> unresponsive = Collections.synchronizedSet(new HashSet<>());
     Set<ServiceLockPath> compactors = context.getServerPaths()
         .getCompactor(ResourceGroupPredicate.ANY, AddressSelector.all(), true);
     List<Future<ExternalCompactionId>> futures = new ArrayList<>(compactors.size());
     compactors.forEach(slp -> {
       final HostAndPort hp = HostAndPort.fromString(slp.getServer());
-      futures.add(executor.submit(() -> getRunningCompactionId(hp, context)));
+      futures.add(executor.submit(() -> getRunningCompactionId(hp, context, unresponsive)));
     });
     executor.shutdown();
 
@@ -313,7 +326,7 @@ public class ExternalCompactionUtil {
       }
     });
 
-    return runningIds;
+    return new CompactorsRunningSet(runningIds, unresponsive);
   }
 
   public static int countCompactors(ResourceGroupId group, ClientContext context) {

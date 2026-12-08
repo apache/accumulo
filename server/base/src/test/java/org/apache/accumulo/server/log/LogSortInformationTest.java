@@ -16,25 +16,33 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-package org.apache.accumulo.tserver.compaction;
+package org.apache.accumulo.server.log;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
-import org.apache.accumulo.core.metadata.ReferencedTabletFile;
-import org.apache.accumulo.server.tablets.TabletNameGenerator;
-import org.apache.hadoop.fs.Path;
+import java.util.UUID;
+
 import org.junit.jupiter.api.Test;
 
-public class CompactableUtilsTest {
+class LogSortInformationTest {
 
   @Test
-  public void testEquivalence() {
-    ReferencedTabletFile expected = new ReferencedTabletFile(
-        new Path("hdfs://localhost:8020/accumulo/tables/2a/default_tablet/F0000070.rf"));
-    ReferencedTabletFile tmpFile =
-        new ReferencedTabletFile(new Path(expected.getNormalizedPathStr() + "_tmp"));
-    ReferencedTabletFile dest = TabletNameGenerator.computeCompactionFileDest(tmpFile);
-    assertEquals(expected, dest);
+  void roundTrip() {
+    UUID sortId = UUID.randomUUID();
+    LogSortInformation work = new LogSortInformation(sortId, "hdfs://nn/wal/another-file.wal",
+        "hdfs://nn/recovery/sorted");
+
+    assertEquals(work, LogSortInformation.deserialize(work.serialize()));
   }
 
+  @Test
+  void malformedPayload() {
+    assertThrows(IllegalArgumentException.class,
+        () -> LogSortInformation.deserialize("source|dest"));
+    assertThrows(IllegalArgumentException.class,
+        () -> LogSortInformation.deserialize("not-a-uuid|source|dest"));
+    assertThrows(IllegalArgumentException.class,
+        () -> LogSortInformation.deserialize(UUID.randomUUID() + "|source|dest|extra"));
+  }
 }

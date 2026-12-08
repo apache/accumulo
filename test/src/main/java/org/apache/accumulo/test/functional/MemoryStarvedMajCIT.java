@@ -25,7 +25,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.DoubleAdder;
@@ -47,7 +46,6 @@ import org.apache.accumulo.test.harness.MiniClusterConfigurationCallback;
 import org.apache.accumulo.test.harness.SharedMiniClusterBase;
 import org.apache.accumulo.test.metrics.TestStatsDRegistryFactory;
 import org.apache.accumulo.test.metrics.TestStatsDSink;
-import org.apache.accumulo.test.metrics.TestStatsDSink.Metric;
 import org.apache.accumulo.test.util.Wait;
 import org.apache.hadoop.conf.Configuration;
 import org.junit.jupiter.api.AfterAll;
@@ -91,29 +89,17 @@ public class MemoryStarvedMajCIT extends SharedMiniClusterBase {
 
   private static final DoubleAdder MAJC_PAUSED_COUNT = new DoubleAdder();
   private static TestStatsDSink sink;
-  private static Thread metricConsumer;
+  private static TestStatsDSink.Tailer metricConsumer;
 
   @BeforeAll
   public static void start() throws Exception {
     sink = new TestStatsDSink();
-    metricConsumer = new Thread(() -> {
-      while (!Thread.currentThread().isInterrupted()) {
-        List<String> statsDMetrics = sink.getLines();
-        for (String line : statsDMetrics) {
-          if (Thread.currentThread().isInterrupted()) {
-            break;
-          }
-          if (line.startsWith("accumulo")) {
-            Metric metric = TestStatsDSink.parseStatsDMetric(line);
-            if (MAJC_PAUSED.getName().equals(metric.getName())) {
-              double val = Double.parseDouble(metric.getValue());
-              MAJC_PAUSED_COUNT.add(val);
-            }
-          }
-        }
+    metricConsumer = sink.tail("accumulo", metric -> {
+      if (MAJC_PAUSED.getName().equals(metric.getName())) {
+        double val = Double.parseDouble(metric.getValue());
+        MAJC_PAUSED_COUNT.add(val);
       }
     });
-    metricConsumer.start();
 
     SharedMiniClusterBase.startMiniClusterWithConfig(new MemoryStarvedITConfiguration());
   }
@@ -122,8 +108,7 @@ public class MemoryStarvedMajCIT extends SharedMiniClusterBase {
   public static void stop() throws Exception {
     SharedMiniClusterBase.stopMiniCluster();
     sink.close();
-    metricConsumer.interrupt();
-    metricConsumer.join();
+    metricConsumer.close();
   }
 
   @BeforeEach

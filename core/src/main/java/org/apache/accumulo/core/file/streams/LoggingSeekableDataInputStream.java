@@ -16,31 +16,20 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-package org.apache.accumulo.core.file.blockfile.cache.lru;
+package org.apache.accumulo.core.file.streams;
+
+import java.io.DataInputStream;
+
+import org.apache.hadoop.fs.Seekable;
 
 /**
- * Implementations can be asked for an estimate of their size in bytes.
- * <p>
- * Useful for sizing caches. Its a given that implementation approximations do not account for 32 vs
- * 64 bit nor for different VM implementations.
- * <p>
- * An Object's size is determined by the non-static data members in it, as well as the fixed
- * {@link Object} overhead.
- * <p>
- * For example:
- *
- * <pre>
- * public class SampleObject implements HeapSize {
- *   int[] numbers;
- *   int x;
- * }
- * </pre>
+ * A wrapper converting a {@link Seekable} {@code InputStream} into a {@code Seekable}
+ * {@link DataInputStream} that increments seek and read Timers. This is intended to be used for
+ * testing only.
  */
-public interface HeapSize {
-  /**
-   * @return Approximate 'exclusive deep size' of implementing object. Includes count of payload and
-   *         hosting object sizings.
-   */
-  long heapSize();
+public class LoggingSeekableDataInputStream extends SeekableDataInputStream {
 
+  public LoggingSeekableDataInputStream(LoggingFilterInputStream stream) {
+    super(stream);
+  }
 }
