@@ -281,6 +281,7 @@ public class UpdateTabletsTest {
     // it.
     TabletMetadata tabletMeta = EasyMock.mock(TabletMetadata.class);
     EasyMock.expect(tabletMeta.getExtent()).andReturn(origExtent).atLeastOnce();
+    EasyMock.expect(tabletMeta.getTableId()).andReturn(tableId).atLeastOnce();
     EasyMock.expect(tabletMeta.getOperationId()).andReturn(opid).atLeastOnce();
     EasyMock.expect(tabletMeta.getLocation()).andReturn(null).atLeastOnce();
     EasyMock.expect(tabletMeta.getLogs()).andReturn(List.of()).atLeastOnce();
