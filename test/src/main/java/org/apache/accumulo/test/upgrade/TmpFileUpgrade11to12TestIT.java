@@ -43,7 +43,6 @@ import org.apache.accumulo.core.metadata.schema.TabletMetadata.ColumnType;
 import org.apache.accumulo.core.metadata.schema.TabletsMetadata;
 import org.apache.accumulo.manager.upgrade.Upgrader11to12;
 import org.apache.accumulo.server.ServerContext;
-import org.apache.accumulo.server.util.FindCompactionTmpFiles.DeleteStats;
 import org.apache.accumulo.test.harness.SharedMiniClusterBase;
 import org.apache.hadoop.fs.Path;
 import org.apache.hadoop.io.Text;
@@ -133,13 +132,12 @@ public class TmpFileUpgrade11to12TestIT extends SharedMiniClusterBase {
       LOG.info("{}", createdPaths);
 
       Upgrader11to12 upgrader = new Upgrader11to12();
-      DeleteStats stats = new DeleteStats();
       Set<Path> deleted = new HashSet<Path>();
-      upgrader.deleteCompactionTempFiles(ctx, stats, deleted);
+      var stats = upgrader.deleteCompactionTempFiles(ctx, deleted);
       assertEquals(numTabletDirs.get() * 2, deleted.size());
-      assertEquals(0, stats.error);
-      assertEquals(0, stats.failure);
-      assertEquals(deleted.size(), stats.success);
+      assertEquals(0, stats.error());
+      assertEquals(0, stats.failure());
+      assertEquals(deleted.size(), stats.success());
 
       for (Path delete : deleted) {
         assertFalse(validFileNames.contains(delete.getName()));

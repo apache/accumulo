@@ -54,6 +54,10 @@ public class GcCandidate implements Comparable<GcCandidate> {
     return new GcCandidate(file.getMetadataPath(), Type.TABLET_FILE);
   }
 
+  public static GcCandidate forTabletFile(String path) {
+    return new GcCandidate(path, Type.TABLET_FILE);
+  }
+
   public static GcCandidate forTabletFile(String path, long uid) {
     return new GcCandidate(path, uid, Type.TABLET_FILE);
   }
