@@ -35,9 +35,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 /**
- * A bloom filter's bits are deserialized from the RFile that carries them, and an RFile can reach a
- * server through a bulk import, which any user holding the table's import permission may perform. The
- * stream must therefore not be able to carry any class other than the filter's own BitSet.
+ * A bloom filter's bits are deserialized from the RFile that carries them. As defense in depth, the
+ * stream must not be able to carry any class other than the filter's own BitSet.
  */
 public class BloomFilterDeserializationTest {
 
@@ -54,7 +53,9 @@ public class BloomFilterDeserializationTest {
     }
   }
 
-  /** A filter's header, exactly as {@link Filter#write} writes it, followed by an arbitrary payload. */
+  /**
+   * A filter's header, exactly as {@link Filter#write} writes it, followed by an arbitrary payload.
+   */
   private static byte[] filterWithPayload(Object payload) throws IOException {
     ByteArrayOutputStream bytes = new ByteArrayOutputStream();
     DataOutputStream out = new DataOutputStream(bytes);
