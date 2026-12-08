@@ -22,6 +22,7 @@ import static org.apache.accumulo.core.metadata.schema.TabletMetadata.ColumnType
 import static org.apache.accumulo.core.metadata.schema.TabletMetadata.ColumnType.UNSPLITTABLE;
 import static org.apache.accumulo.core.util.LazySingletons.GSON;
 
+import java.util.Optional;
 import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.function.Consumer;
@@ -98,8 +99,6 @@ public class FindSplits extends AbstractFateOperation {
 
     var splitResult = SplitUtils.findSplitsWithReason(env.getContext(), tabletMetadata);
     SortedSet<Text> splits = splitResult.splitPoints();
-    boolean onlyEndRowCandidate =
-        extent.endRow() != null && splits.size() == 1 && splits.contains(extent.endRow());
 
     if (extent.endRow() != null) {
       if (splits.remove(extent.endRow()) && splits.isEmpty()) {
@@ -107,6 +106,8 @@ public class FindSplits extends AbstractFateOperation {
             "Tablet {} needs to split but the only split found equals the tablets end row, so can "
                 + "not split. The tablet probably has a single row with many columns.",
             extent);
+        splitResult = new SplitUtils.SplitResult(splits,
+            Optional.of(UnSplittableMetadata.Reason.ROW_MANY_COLS));
       }
     }
 
@@ -127,12 +128,11 @@ public class FindSplits extends AbstractFateOperation {
         // split metadata is changed
         final var context = env.getContext();
         if (SplitUtils.needsSplit(context, tabletMetadata)) {
-          if (!onlyEndRowCandidate && splitResult.reason().isEmpty()) {
+          if (splitResult.reason().isEmpty()) {
             log.debug("Split configuration changed while evaluating {}; retrying later", extent);
             return null;
           }
-          var reason = onlyEndRowCandidate ? UnSplittableMetadata.Reason.ROW_MANY_COLS
-              : splitResult.reason().orElseThrow();
+          var reason = splitResult.reason().orElseThrow();
           var unSplittableMeta = SplitUtils.toUnSplittable(context, tabletMetadata, reason);
           log.debug("Tablet {} needs to split, but no split points could be found.",
               tabletMetadata.getExtent());

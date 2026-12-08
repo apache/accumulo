@@ -194,10 +194,6 @@ public class SplitUtils {
       Optional<UnSplittableMetadata.Reason> reason) {
   }
 
-  public static SortedSet<Text> findSplits(ServerContext context, TabletMetadata tabletMetadata) {
-    return findSplitsWithReason(context, tabletMetadata).splitPoints();
-  }
-
   public static SplitResult findSplitsWithReason(ServerContext context,
       TabletMetadata tabletMetadata) {
     var tableConf = context.getTableConfiguration(tabletMetadata.getTableId());
