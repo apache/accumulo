@@ -183,9 +183,8 @@ public class DeadCompactionDetector {
       // Orphaned compactions are inserted in the metadata table before the compaction is removed
       // from tablet metadata. Want to ignore orphans that still have tablet metadata inorder to
       // avoid inserting a gc candidate that may be removed as in use. Ignore orphans that are
-      // running
-      // or may be running in order to avoid deleting a file being written to as the delete may not
-      // be successful.
+      // running or may be running in order to avoid deleting a file being written to as the delete
+      // may not be successful.
       orphanedCompactions
           .removeIf(rc -> runningSet.contains(rc.id()) || tabletCompactions.containsKey(rc.id())
               || unresponsiveCounts.containsKey(rc.compactor()));
