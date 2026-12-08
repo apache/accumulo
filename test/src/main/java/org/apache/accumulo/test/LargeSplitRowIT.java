@@ -118,7 +118,9 @@ public class LargeSplitRowIT extends SharedMiniClusterBase {
       var tableId = ctx.getTableId(tableName);
       var extent = new KeyExtent(tableId, new Text(split), null);
       Wait.waitFor(() -> ctx.getAmple().readTablet(extent).getUnSplittable() != null);
-      assertNotNull(ctx.getAmple().readTablet(extent).getUnSplittable());
+      var unsplittable = ctx.getAmple().readTablet(extent).getUnSplittable();
+      assertNotNull(unsplittable);
+      assertEquals(UnSplittableMetadata.Reason.ROW_MANY_COLS, unsplittable.getReason());
 
       assertEquals(splits, new TreeSet<>(client.tableOperations().listSplits(tableName)));
     }
