@@ -78,6 +78,8 @@ import org.apache.hadoop.io.Text;
 import org.easymock.EasyMock;
 import org.junit.jupiter.api.Test;
 
+import com.google.common.net.HostAndPort;
+
 public class UpdateTabletsTest {
 
   public static StoredTabletFile newSTF(int fileNum) {
@@ -286,10 +288,13 @@ public class UpdateTabletsTest {
     EasyMock.expect(tabletMeta.getCloned()).andReturn(null).atLeastOnce();
     CompactionMetadata cm1 = EasyMock.mock(CompactionMetadata.class);
     EasyMock.expect(cm1.getOutputFile()).andReturn(newSTF(1000).getTabletFile()).atLeastOnce();
+    EasyMock.expect(cm1.getCompactorId()).andReturn("localhost:9000").atLeastOnce();
     CompactionMetadata cm2 = EasyMock.mock(CompactionMetadata.class);
     EasyMock.expect(cm2.getOutputFile()).andReturn(newSTF(1001).getTabletFile()).atLeastOnce();
+    EasyMock.expect(cm2.getCompactorId()).andReturn("localhost:9001").atLeastOnce();
     CompactionMetadata cm3 = EasyMock.mock(CompactionMetadata.class);
     EasyMock.expect(cm3.getOutputFile()).andReturn(newSTF(1002).getTabletFile()).atLeastOnce();
+    EasyMock.expect(cm3.getCompactorId()).andReturn("localhost:9003").atLeastOnce();
     Map<ExternalCompactionId,CompactionMetadata> compactions =
         Map.of(cid1, cm1, cid2, cm2, cid3, cm3);
     EasyMock.expect(tabletMeta.getExternalCompactions()).andReturn(compactions).atLeastOnce();
@@ -437,9 +442,12 @@ public class UpdateTabletsTest {
         tablet1Mutator, tablet2Mutator, tablet3Mutator, cr, cm1, cm2, cm3);
 
     assertEquals(Set.of(
-        new Ample.OrphanedCompaction(cid1, tableId, cm1.getOutputFile().getNormalizedPathStr()),
-        new Ample.OrphanedCompaction(cid2, tableId, cm2.getOutputFile().getNormalizedPathStr()),
-        new Ample.OrphanedCompaction(cid3, tableId, cm3.getOutputFile().getNormalizedPathStr())),
+        new Ample.OrphanedCompaction(cid1, tableId, HostAndPort.fromString(cm1.getCompactorId()),
+            cm1.getOutputFile().getNormalizedPathStr()),
+        new Ample.OrphanedCompaction(cid2, tableId, HostAndPort.fromString(cm2.getCompactorId()),
+            cm2.getOutputFile().getNormalizedPathStr()),
+        new Ample.OrphanedCompaction(cid3, tableId, HostAndPort.fromString(cm3.getCompactorId()),
+            cm3.getOutputFile().getNormalizedPathStr())),
         orphanedCompactionSet);
   }
 
