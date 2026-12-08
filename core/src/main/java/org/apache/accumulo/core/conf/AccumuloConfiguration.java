@@ -396,7 +396,7 @@ public abstract class AccumuloConfiguration implements Iterable<Entry<String,Str
     checkType(property, PropertyType.THREAD_COUNT);
 
     String countString = get(property);
-    return Integer.parseInt(countString);
+    return ConfigurationTypeHelper.getNumThreads(countString);
   }
 
   /**
