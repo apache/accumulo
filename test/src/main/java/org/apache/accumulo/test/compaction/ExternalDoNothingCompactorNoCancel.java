@@ -16,25 +16,24 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-package org.apache.accumulo.tserver.compaction;
+package org.apache.accumulo.test.compaction;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 
-import org.apache.accumulo.core.metadata.ReferencedTabletFile;
-import org.apache.accumulo.server.tablets.TabletNameGenerator;
-import org.apache.hadoop.fs.Path;
-import org.junit.jupiter.api.Test;
+import org.apache.accumulo.core.cli.ServerOpts;
 
-public class CompactableUtilsTest {
-
-  @Test
-  public void testEquivalence() {
-    ReferencedTabletFile expected = new ReferencedTabletFile(
-        new Path("hdfs://localhost:8020/accumulo/tables/2a/default_tablet/F0000070.rf"));
-    ReferencedTabletFile tmpFile =
-        new ReferencedTabletFile(new Path(expected.getNormalizedPathStr() + "_tmp"));
-    ReferencedTabletFile dest = TabletNameGenerator.computeCompactionFileDest(tmpFile);
-    assertEquals(expected, dest);
+public class ExternalDoNothingCompactorNoCancel extends ExternalDoNothingCompactor {
+  ExternalDoNothingCompactorNoCancel(ServerOpts opts, String[] args) {
+    super(opts, args);
   }
 
+  @Override
+  protected void startCancelChecker(ScheduledThreadPoolExecutor schedExecutor,
+      long timeBetweenChecks) {}
+
+  public static void main(String[] args) throws Exception {
+    try (var compactor = new ExternalDoNothingCompactorNoCancel(new ServerOpts(), args)) {
+      compactor.runServer();
+    }
+  }
 }

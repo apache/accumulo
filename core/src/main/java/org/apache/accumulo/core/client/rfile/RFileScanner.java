@@ -28,6 +28,8 @@ import java.util.List;
 import java.util.Map.Entry;
 import java.util.Set;
 import java.util.SortedSet;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 
 import javax.annotation.concurrent.NotThreadSafe;
 
@@ -66,6 +68,7 @@ import org.apache.accumulo.core.iteratorsImpl.IteratorConfigUtil;
 import org.apache.accumulo.core.iteratorsImpl.system.MultiIterator;
 import org.apache.accumulo.core.iteratorsImpl.system.MultiShuffledIterator;
 import org.apache.accumulo.core.iteratorsImpl.system.SystemIteratorUtil;
+import org.apache.accumulo.core.logging.FileOperationsLogger;
 import org.apache.accumulo.core.sample.impl.SamplerConfigurationImpl;
 import org.apache.accumulo.core.security.Authorizations;
 import org.apache.accumulo.core.spi.cache.BlockCache;
@@ -125,8 +128,9 @@ final class RFileScanner extends ScannerOptions implements Scanner {
   private Opts opts;
   private int batchSize = 1000;
   private long readaheadThreshold = 3;
-  private AccumuloConfiguration tableConf;
-  private CryptoService cryptoService;
+  private final AccumuloConfiguration tableConf;
+  private final CryptoService cryptoService;
+  private final ScheduledExecutorService executor = Executors.newScheduledThreadPool(1);
 
   static class Opts {
     InputArgs in;
@@ -180,6 +184,7 @@ final class RFileScanner extends ScannerOptions implements Scanner {
     }
     this.cryptoService =
         CryptoFactoryLoader.getServiceForClient(CryptoEnvironment.Scope.TABLE, opts.tableConfig);
+    FileOperationsLogger.startLoggingFileSystemMetrics(executor);
   }
 
   @Override
@@ -348,6 +353,7 @@ final class RFileScanner extends ScannerOptions implements Scanner {
 
   @Override
   public void close() {
+    executor.shutdownNow();
     try {
       for (RFileSource source : opts.in.getSources()) {
         source.getInputStream().close();

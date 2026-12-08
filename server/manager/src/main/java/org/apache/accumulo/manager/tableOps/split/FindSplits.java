@@ -100,7 +100,12 @@ public class FindSplits extends AbstractFateOperation {
     SortedSet<Text> splits = SplitUtils.findSplits(env.getContext(), tabletMetadata);
 
     if (extent.endRow() != null) {
-      splits.remove(extent.endRow());
+      if (splits.remove(extent.endRow()) && splits.isEmpty()) {
+        log.warn(
+            "Tablet {} needs to split but the only split found equals the tablets end row, so can "
+                + "not split. The tablet probably has a single row with many columns.",
+            extent);
+      }
     }
 
     if (splits.isEmpty()) {
@@ -120,7 +125,7 @@ public class FindSplits extends AbstractFateOperation {
         // split metadata is changed
         final var context = env.getContext();
         if (SplitUtils.needsSplit(context, tabletMetadata)) {
-          log.info("Tablet {} needs to split, but no split points could be found.",
+          log.debug("Tablet {} needs to split, but no split points could be found.",
               tabletMetadata.getExtent());
           var unSplittableMeta = computedUnsplittable
               .orElseGet(() -> SplitUtils.toUnSplittable(context, tabletMetadata));
@@ -142,7 +147,7 @@ public class FindSplits extends AbstractFateOperation {
           // or if the threshold has been raised higher because the tablet management iterator
           // will try and split any time the computed metadata changes.
         } else if (tabletMetadata.getUnSplittable() != null) {
-          log.info("Tablet {} no longer needs to split, deleting unsplittable marker.",
+          log.debug("Tablet {} no longer needs to split, deleting unsplittable marker.",
               tabletMetadata.getExtent());
           var mutator = tabletsMutator.mutateTablet(extent).requireAbsentOperation()
               .requireSame(tabletMetadata, FILES, UNSPLITTABLE).deleteUnSplittable();

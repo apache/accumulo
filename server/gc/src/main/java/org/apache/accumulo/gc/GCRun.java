@@ -21,6 +21,7 @@ package org.apache.accumulo.gc;
 import static com.google.common.util.concurrent.Uninterruptibles.sleepUninterruptibly;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.apache.accumulo.core.metadata.schema.TabletMetadata.ColumnType.DIR;
+import static org.apache.accumulo.core.metadata.schema.TabletMetadata.ColumnType.ECOMP;
 import static org.apache.accumulo.core.metadata.schema.TabletMetadata.ColumnType.FILES;
 import static org.apache.accumulo.core.metadata.schema.TabletMetadata.ColumnType.SCANS;
 
@@ -47,9 +48,11 @@ import java.util.stream.Stream;
 
 import org.apache.accumulo.core.Constants;
 import org.apache.accumulo.core.client.IsolatedScanner;
+import org.apache.accumulo.core.client.MutationsRejectedException;
 import org.apache.accumulo.core.client.TableNotFoundException;
 import org.apache.accumulo.core.conf.AccumuloConfiguration;
 import org.apache.accumulo.core.conf.Property;
+import org.apache.accumulo.core.data.Mutation;
 import org.apache.accumulo.core.data.TableId;
 import org.apache.accumulo.core.fate.zookeeper.ZooReader;
 import org.apache.accumulo.core.fate.zookeeper.ZooUtil;
@@ -132,6 +135,26 @@ public class GCRun implements GarbageCollectionEnvironment {
 
     log.info("Batch {} attempting to delete {} gcCandidates of type {} from metadata",
         batchCount.get(), gcCandidates.size(), type);
+
+    // Delete bulk ext dir name reservations before deleting candidates so that in failure case they
+    // will still be deleted.
+    if (level == DataLevel.USER && type == GcCandidateType.VALID) {
+      try (var writer = context.createBatchWriter(SystemTables.METADATA.tableName())) {
+        for (var candidate : gcCandidates) {
+          if (candidate.getType() == GcCandidate.Type.BULK_DIR) {
+            var dirName = new Path(candidate.getPath()).getName();
+            if (dirName.startsWith(Constants.BULK_EXT_PREFIX)) {
+              Mutation m = new Mutation(MetadataSchema.BulkExtDirSection.prefix(dirName));
+              MetadataSchema.BulkExtDirSection.ID_COL.putDelete(m);
+              writer.addMutation(m);
+            }
+          }
+        }
+      } catch (TableNotFoundException | MutationsRejectedException e) {
+        throw new IllegalStateException(e);
+      }
+    }
+
     context.getAmple().deleteGcCandidates(level, gcCandidates, type);
   }
 
@@ -184,7 +207,7 @@ public class GCRun implements GarbageCollectionEnvironment {
       tabletStream = Stream.of(context.getAmple().readTablet(RootTable.EXTENT, DIR, FILES, SCANS));
     } else {
       tabletStream = TabletsMetadata.builder(context).scanTable(level.metaTable())
-          .checkConsistency().fetch(DIR, FILES, SCANS).build().stream();
+          .checkConsistency().fetch(DIR, FILES, SCANS, ECOMP).build().stream();
     }
 
     var tabletReferences = tabletStream.<Reference>mapMulti((tm, refConsumer) -> {
@@ -201,6 +224,8 @@ public class GCRun implements GarbageCollectionEnvironment {
 
       tm.getFiles().forEach(f -> refConsumer.accept(ReferenceFile.forFile(tableId, f)));
       tm.getScans().forEach(s -> refConsumer.accept(ReferenceFile.forScan(tableId, s)));
+      tm.getExternalCompactions().values().forEach(compactionMetadata -> refConsumer
+          .accept(ReferenceFile.forFile(tableId, compactionMetadata.getOutputFile().getPath())));
       refConsumer.accept(ReferenceFile.forDirectory(tableId, tm.getDirName()));
     });
 
@@ -341,6 +366,7 @@ public class GCRun implements GarbageCollectionEnvironment {
           }
         } catch (Exception e) {
           log.error("{} Exception while deleting files ", fileActionPrefix, e);
+          errors.increment();
         }
 
       };

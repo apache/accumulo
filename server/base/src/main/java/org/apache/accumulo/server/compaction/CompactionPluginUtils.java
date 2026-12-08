@@ -73,7 +73,6 @@ import org.apache.accumulo.core.util.compaction.CompactionPlannerInitParams;
 import org.apache.accumulo.core.util.compaction.CompactionServicesConfig;
 import org.apache.accumulo.server.ServerContext;
 import org.apache.accumulo.server.ServiceEnvironmentImpl;
-import org.apache.accumulo.server.tablets.TabletNameGenerator;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.FileStatus;
 import org.apache.hadoop.fs.FileSystem;
@@ -300,7 +299,7 @@ public class CompactionPluginUtils {
 
       @Override
       public URI getOutputFile() {
-        return TabletNameGenerator.computeCompactionFileDest(outputFile).getPath().toUri();
+        return outputFile.getPath().toUri();
       }
     });
 

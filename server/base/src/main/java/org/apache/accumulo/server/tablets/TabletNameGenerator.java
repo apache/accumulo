@@ -25,7 +25,6 @@ import org.apache.accumulo.core.dataImpl.KeyExtent;
 import org.apache.accumulo.core.file.FileOperations;
 import org.apache.accumulo.core.file.FilePrefix;
 import org.apache.accumulo.core.metadata.ReferencedTabletFile;
-import org.apache.accumulo.core.metadata.schema.ExternalCompactionId;
 import org.apache.accumulo.core.metadata.schema.MetadataSchema;
 import org.apache.accumulo.core.spi.fs.VolumeChooserEnvironment;
 import org.apache.accumulo.server.ServerContext;
@@ -67,24 +66,10 @@ public class TabletNameGenerator {
   }
 
   public static ReferencedTabletFile getNextDataFilenameForMajc(boolean propagateDeletes,
-      ServerContext context, KeyExtent extent, String tabletDir, Consumer<String> dirCreator,
-      ExternalCompactionId ecid) {
-    String tmpFileName =
+      ServerContext context, KeyExtent extent, String tabletDir, Consumer<String> dirCreator) {
+    String outputFile =
         getNextDataFilename(!propagateDeletes ? FilePrefix.FULL_COMPACTION : FilePrefix.COMPACTION,
-            context, extent, tabletDir, dirCreator).insert().getMetadataPath() + "_tmp_"
-            + ecid.canonical();
-    return new ReferencedTabletFile(new Path(tmpFileName));
-  }
-
-  public static ReferencedTabletFile computeCompactionFileDest(ReferencedTabletFile tmpFile) {
-    String newFilePath = tmpFile.getNormalizedPathStr();
-    int idx = newFilePath.indexOf("_tmp");
-    if (idx > 0) {
-      newFilePath = newFilePath.substring(0, idx);
-    } else {
-      throw new IllegalArgumentException("Expected compaction tmp file "
-          + tmpFile.getNormalizedPathStr() + " to have suffix starting with '_tmp'");
-    }
-    return new ReferencedTabletFile(new Path(newFilePath));
+            context, extent, tabletDir, dirCreator).insert().getMetadataPath();
+    return new ReferencedTabletFile(new Path(outputFile));
   }
 }
