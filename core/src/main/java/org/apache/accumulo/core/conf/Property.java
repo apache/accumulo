@@ -489,40 +489,32 @@ public enum Property {
   MANAGER_FATE_METRICS_MIN_UPDATE_INTERVAL("manager.fate.metrics.min.update.interval", "60s",
       PropertyType.TIMEDURATION, "Limit calls from metric sinks to zookeeper to update interval.",
       "1.9.3"),
-  MANAGER_FATE_USER_CONFIG("manager.fate.user.config",
-      """
-          {\
-            'general': {'TABLE_CREATE,TABLE_DELETE,TABLE_RENAME,TABLE_ONLINE,TABLE_OFFLINE,NAMESPACE_CREATE,\
-          NAMESPACE_DELETE,NAMESPACE_RENAME,TABLE_TABLET_AVAILABILITY,SHUTDOWN_TSERVER,\
-          TABLE_BULK_IMPORT2,TABLE_COMPACT,TABLE_CANCEL_COMPACT,TABLE_MERGE,TABLE_DELETE_RANGE,\
-          TABLE_SPLIT,TABLE_CLONE,TABLE_IMPORT,TABLE_EXPORT,SYSTEM_MERGE': 4},\
-            'commit': {'COMMIT_COMPACTION': 4},\
-            'split': {'SYSTEM_SPLIT': 4}\
-          }""",
-      PropertyType.FATE_USER_CONFIG, """
-          The number of threads used to run fault-tolerant executions (FATE) on user \
-          tables. These are primarily table operations like merge. The property value is JSON. \
-          Each key is the name of the pool (can be assigned any string). Each value is a JSON \
-          object (with a single key/value) whose key is a comma-separated string list of \
-          operations and whose value is a pool size for those operations.
-          """, "4.0.0"),
-  MANAGER_FATE_META_CONFIG("manager.fate.meta.config",
-      """
-          {\
-            'general': {'TABLE_CREATE,TABLE_DELETE,TABLE_RENAME,TABLE_ONLINE,TABLE_OFFLINE,NAMESPACE_CREATE,\
-          NAMESPACE_DELETE,NAMESPACE_RENAME,TABLE_TABLET_AVAILABILITY,SHUTDOWN_TSERVER,\
-          TABLE_BULK_IMPORT2,TABLE_COMPACT,TABLE_CANCEL_COMPACT,TABLE_MERGE,TABLE_DELETE_RANGE,\
-          TABLE_SPLIT,TABLE_CLONE,TABLE_IMPORT,TABLE_EXPORT,SYSTEM_MERGE': 4},\
-            'commit': {'COMMIT_COMPACTION': 4},\
-            'split': {'SYSTEM_SPLIT': 4}\
-          }""",
-      PropertyType.FATE_META_CONFIG, """
-          The number of threads used to run fault-tolerant executions (FATE) on Accumulo system \
-          tables. These are primarily table operations like merge. The property value is JSON. \
-          Each key is the name of the pool (can be assigned any string). Each value is a JSON \
-          object (with a single key/value) whose key is a comma-separated string list of \
-          operations and whose value is a pool size for those operations.
-          """, "4.0.0"),
+  MANAGER_FATE_USER_CONFIG("manager.fate.user.config", """
+      {\
+        'general': {'*': 4},\
+        'commit': {'COMMIT_COMPACTION': 4},\
+        'split': {'SYSTEM_SPLIT': 4}\
+      }""", PropertyType.FATE_USER_CONFIG, """
+      The number of threads used to run fault-tolerant executions (FATE) on user \
+      tables. These are primarily table operations like merge. The property value is JSON. \
+      Each key is the name of the pool (can be assigned any string). Each value is a JSON \
+      object (with a single key/value) whose key is a comma-separated string list of \
+      operations and whose value is a pool size for those operations. Can specify '*' for \
+      the list of operations and it will take all operations not specified elsewhere.
+      """, "4.0.0"),
+  MANAGER_FATE_META_CONFIG("manager.fate.meta.config", """
+      {\
+        'general': {'*': 4},\
+        'commit': {'COMMIT_COMPACTION': 4},\
+        'split': {'SYSTEM_SPLIT': 4}\
+      }""", PropertyType.FATE_META_CONFIG, """
+      The number of threads used to run fault-tolerant executions (FATE) on Accumulo system \
+      tables. These are primarily table operations like merge. The property value is JSON. \
+      Each key is the name of the pool (can be assigned any string). Each value is a JSON \
+      object (with a single key/value) whose key is a comma-separated string list of \
+      operations and whose value is a pool size for those operations. Can specify '*' for \
+      the list of operations and it will take all operations not specified elsewhere.
+      """, "4.0.0"),
   @Deprecated(since = "4.0.0")
   MANAGER_FATE_THREADPOOL_SIZE("manager.fate.threadpool.size", "",
       PropertyType.FATE_THREADPOOL_SIZE, """

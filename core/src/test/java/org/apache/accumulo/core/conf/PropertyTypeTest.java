@@ -288,6 +288,33 @@ public class PropertyTypeTest extends WithTestNames {
             .replace("'", "\""),
         String.format("{'xyz123':{'%s':9,'%s':8}}", validPool1Ops, validPool2Ops).replace("'",
             "\""));
+
+    var dupeNames = """
+        {\
+          'general': {'*': 1},\
+          'commit': {'COMMIT_COMPACTION': 2},\
+          'commit': {'SYSTEM_SPLIT': 3}\
+        }""";
+    var doubleStar = """
+        {\
+          'general': {'*': 1},\
+          'commit': {'*': 1},\
+          'split': {'SYSTEM_SPLIT': 3}\
+        }""";
+    var duplicates = """
+        {\
+          'general': {'*': 1},\
+          'split': {'SYSTEM_SPLIT': 3},\
+          'mistake': {'SYSTEM_SPLIT,TABLE_EXPORT': 10}\
+        }""";
+    var starWithNothing = """
+        {\
+          'general': {'*': 1},\
+          'all': {'%s': 3}\
+        }""";
+    starWithNothing = starWithNothing.replace("%s", allFateOpsStr);
+    invalid(dupeNames, doubleStar, duplicates, starWithNothing);
+
   }
 
   @Test
