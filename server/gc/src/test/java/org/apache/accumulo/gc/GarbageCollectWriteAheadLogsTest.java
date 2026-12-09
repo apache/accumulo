@@ -46,7 +46,7 @@ import org.apache.accumulo.server.log.DfsWalProvider;
 import org.apache.accumulo.server.log.WalProviderRegistry;
 import org.apache.accumulo.server.log.WalStateManager;
 import org.apache.accumulo.server.log.WalStateManager.WalState;
-import org.apache.accumulo.server.log.WalStateManager.WalStatePath;
+import org.apache.accumulo.server.log.WalStateManager.WalStateRef;
 import org.apache.accumulo.server.manager.LiveTServerSet;
 import org.apache.hadoop.fs.Path;
 import org.apache.hadoop.io.Text;
@@ -103,7 +103,7 @@ public class GarbageCollectWriteAheadLogsTest {
 
     EasyMock.expect(marker.getAllMarkers()).andReturn(markers).once();
     EasyMock.expect(marker.state(server1, id)).andReturn(
-        new WalStatePath(WalState.UNREFERENCED, DfsWalProvider.PROVIDER_ID, path.toString(), id));
+        new WalStateRef(WalState.UNREFERENCED, DfsWalProvider.PROVIDER_ID, path.toString(), id));
     EasyMock.expect(context.getWalProviderRegistry()).andReturn(registry);
     EasyMock.expect(registry.get(DfsWalProvider.PROVIDER_ID)).andReturn(provider);
     provider.delete(path.toString());
@@ -147,7 +147,7 @@ public class GarbageCollectWriteAheadLogsTest {
 
     EasyMock.expect(marker.getAllMarkers()).andReturn(markers).once();
     EasyMock.expect(marker.state(server1, id)).andReturn(
-        new WalStatePath(WalState.CLOSED, DfsWalProvider.PROVIDER_ID, path.toString(), id));
+        new WalStateRef(WalState.CLOSED, DfsWalProvider.PROVIDER_ID, path.toString(), id));
     EasyMock.replay(conf, context, marker, tserverSet, fs);
     var gc = new GarbageCollectWriteAheadLogs(context, fs, tserverSet, marker) {
 
@@ -184,8 +184,8 @@ public class GarbageCollectWriteAheadLogsTest {
     EasyMock.expect(tserverSet.getCurrentServers()).andReturn(Collections.singleton(server1));
 
     EasyMock.expect(marker.getAllMarkers()).andReturn(markers2).once();
-    EasyMock.expect(marker.state(server2, id)).andReturn(
-        new WalStatePath(WalState.OPEN, DfsWalProvider.PROVIDER_ID, path.toString(), id));
+    EasyMock.expect(marker.state(server2, id))
+        .andReturn(new WalStateRef(WalState.OPEN, DfsWalProvider.PROVIDER_ID, path.toString(), id));
 
     EasyMock.expect(context.getWalProviderRegistry()).andReturn(registry);
     EasyMock.expect(registry.get(DfsWalProvider.PROVIDER_ID)).andReturn(provider);
@@ -228,8 +228,8 @@ public class GarbageCollectWriteAheadLogsTest {
     EasyMock.expect(tserverSet.getCurrentServers()).andReturn(Collections.singleton(server1));
 
     EasyMock.expect(marker.getAllMarkers()).andReturn(markers2).once();
-    EasyMock.expect(marker.state(server2, id)).andReturn(
-        new WalStatePath(WalState.OPEN, DfsWalProvider.PROVIDER_ID, path.toString(), id));
+    EasyMock.expect(marker.state(server2, id))
+        .andReturn(new WalStateRef(WalState.OPEN, DfsWalProvider.PROVIDER_ID, path.toString(), id));
 
     EasyMock.replay(conf, context, fs, marker, tserverSet);
     GarbageCollectWriteAheadLogs gc =

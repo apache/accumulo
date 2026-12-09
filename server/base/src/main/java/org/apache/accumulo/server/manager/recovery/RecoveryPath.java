@@ -31,10 +31,7 @@ import com.google.common.hash.Hashing;
 
 public final class RecoveryPath {
 
-  private record Directory(Path path, String name, byte[] encoded) {
-    Directory(Path path, String name) {
-      this(path, name, name.getBytes(UTF_8));
-    }
+  private record Directory(Path path, byte[] encoded) {
   }
 
   private final Directory[] directories;
@@ -44,7 +41,7 @@ public final class RecoveryPath {
     for (String directory : recoveryDirectories) {
       Path path = new Path(directory);
       String name = path.toString();
-      normalized.computeIfAbsent(name, key -> new Directory(path, key));
+      normalized.computeIfAbsent(name, key -> new Directory(path, key.getBytes(UTF_8)));
     }
     if (normalized.isEmpty()) {
       throw new IllegalArgumentException("No recovery directories are configured");
@@ -66,16 +63,6 @@ public final class RecoveryPath {
     return new Path(chooseRecoveryVolume(id), id);
   }
 
-  /**
-   * Selects the recovery directory with the highest stable rendezvous hash score for this WAL.
-   *
-   * <p>
-   * Lexical tie-breaking preserves the original sorted iteration's choice without sorting.
-   */
-  public static Path chooseRecoveryVolume(UUID walId, Collection<String> recoveryDirectories) {
-    return new RecoveryPath(recoveryDirectories).chooseRecoveryVolume(walId.toString());
-  }
-
   private Path chooseRecoveryVolume(String id) {
     if (directories.length == 1) {
       return directories[0].path();
@@ -87,12 +74,17 @@ public final class RecoveryPath {
       long score = Hashing.murmur3_128().newHasher(idBytes.length + 1 + directory.encoded().length)
           .putBytes(idBytes).putByte((byte) 0).putBytes(directory.encoded()).hash().asLong();
       if (selectedDirectory == null || Long.compareUnsigned(score, selectedScore) > 0
-          || (score == selectedScore && directory.name().compareTo(selectedDirectory.name()) < 0)) {
+          || (score == selectedScore && directory.path().compareTo(selectedDirectory.path()) < 0)) {
         selectedDirectory = directory;
         selectedScore = score;
       }
     }
-    return selectedDirectory.path();
+    if (selectedDirectory != null) {
+      return selectedDirectory.path();
+    } else {
+      throw new IllegalStateException(
+          "Unable to determine recovery volume for " + id + " from directories: " + directories);
+    }
   }
 
 }

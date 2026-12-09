@@ -79,7 +79,7 @@ public final class LogEntry {
    */
   public static LogEntry fromMetaWalEntry(Entry<Key,Value> entry) {
     Key key = entry.getKey();
-    validateMetadataColumn(key);
+    validateFamily(key);
     Text qualifier = key.getColumnQualifier();
     Metadata metadata = parseMetadata(qualifier.toString());
     return new LogEntry(metadata.reference(), metadata.providerId(), validateUuid(metadata),
@@ -88,13 +88,13 @@ public final class LogEntry {
 
   /** Reads and validates WAL metadata without retaining a log entry or its qualifier. */
   public static String getProviderIdFromMetadata(Key key) {
-    validateMetadataColumn(key);
+    validateFamily(key);
     Metadata metadata = parseMetadata(key.getColumnQualifierData().toString());
     validateUuid(metadata);
     return metadata.providerId();
   }
 
-  private static void validateMetadataColumn(Key key) {
+  private static void validateFamily(Key key) {
     if (key.compareColumnFamily(LogColumnFamily.NAME) != 0) {
       throw new IllegalArgumentException("The provided metadata entry's column family is "
           + key.getColumnFamily() + " instead of " + LogColumnFamily.NAME);
@@ -136,7 +136,11 @@ public final class LogEntry {
 
   @Override
   public String toString() {
-    return reference;
+    StringBuilder buf = new StringBuilder();
+    buf.append("providerId").append(getProviderId());
+    buf.append("reference").append(getReference());
+    buf.append("uniqueId").append(getUniqueID());
+    return buf.toString();
   }
 
   @Override

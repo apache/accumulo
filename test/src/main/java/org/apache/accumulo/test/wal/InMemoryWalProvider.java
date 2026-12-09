@@ -25,6 +25,7 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.time.Duration;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
@@ -120,11 +121,11 @@ public class InMemoryWalProvider implements WalProvider {
   }
 
   @Override
-  public long prepareForRecovery(String reference) throws IOException {
+  public Duration prepareForRecovery(String reference) throws IOException {
     requireInitialized();
     prepares.incrementAndGet();
     validateReference(reference);
-    return 0;
+    return Duration.ZERO;
   }
 
   @Override

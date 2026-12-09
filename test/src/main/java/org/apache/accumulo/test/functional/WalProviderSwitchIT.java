@@ -44,7 +44,7 @@ import org.apache.accumulo.miniclusterImpl.ProcessReference;
 import org.apache.accumulo.server.log.DfsWalProvider;
 import org.apache.accumulo.server.log.WalStateManager;
 import org.apache.accumulo.server.log.WalStateManager.WalState;
-import org.apache.accumulo.server.log.WalStateManager.WalStatePath;
+import org.apache.accumulo.server.log.WalStateManager.WalStateRef;
 import org.apache.accumulo.test.TestIngest;
 import org.apache.accumulo.test.VerifyIngest;
 import org.apache.accumulo.test.VerifyIngest.VerifyParams;
@@ -117,10 +117,10 @@ public class WalProviderSwitchIT extends ConfigurableMacBase {
       TestIngest.ingest(client, params);
       VerifyIngest.verifyIngest(client, params);
 
-      Set<WalStatePath> initialWals = new WalStateManager(getServerContext()).getAllState();
+      Set<WalStateRef> initialWals = new WalStateManager(getServerContext()).getAllState();
       Set<String> dfsReferences =
           initialWals.stream().filter(wal -> wal.providerId().equals(DfsWalProvider.PROVIDER_ID))
-              .map(WalStatePath::reference).collect(Collectors.toSet());
+              .map(WalStateRef::reference).collect(Collectors.toSet());
       assertFalse(dfsReferences.isEmpty(), "Initial WALs should use the DFS provider");
 
       Set<ProcessReference> tabletServers =
@@ -150,11 +150,11 @@ public class WalProviderSwitchIT extends ConfigurableMacBase {
 
       WalProvider memoryProvider =
           getServerContext().getWalProviderRegistry().get(InMemoryWalProvider.PROVIDER_ID);
-      Set<WalStatePath> walsAfterSwitch = new WalStateManager(getServerContext()).getAllState();
+      Set<WalStateRef> walsAfterSwitch = new WalStateManager(getServerContext()).getAllState();
       Set<String> memoryReferences = walsAfterSwitch.stream()
           .filter(wal -> wal.state() == WalState.OPEN
               && wal.providerId().equals(InMemoryWalProvider.PROVIDER_ID))
-          .map(WalStatePath::reference).collect(Collectors.toSet());
+          .map(WalStateRef::reference).collect(Collectors.toSet());
       assertFalse(memoryReferences.isEmpty(), "New WALs should use the in-memory provider");
       for (String reference : memoryReferences) {
         assertTrue(memoryProvider.exists(reference), "In-memory WAL should exist: " + reference);

@@ -21,6 +21,7 @@ package org.apache.accumulo.core.spi.wal;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.time.Duration;
 import java.util.Map;
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -190,9 +191,9 @@ public interface WalProvider {
    * schedules retries.
    *
    * @param reference reference returned by {@link Writer#getReference()}
-   * @return zero when ready, or a positive delay in milliseconds before retrying; never negative
+   * @return zero when ready, or a positive delay duration before retrying; never negative
    */
-  long prepareForRecovery(String reference) throws IOException;
+  Duration prepareForRecovery(String reference) throws IOException;
 
   /**
    * Creates a new exclusive WAL for the given UUID. The returned reference must be non-blank and

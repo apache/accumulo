@@ -20,7 +20,6 @@ package org.apache.accumulo.manager.recovery;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 
-import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.time.Duration;
@@ -100,7 +99,8 @@ public class RecoveryManager {
         WalProvider provider =
             manager.getContext().getWalProviderRegistry().get(logEntry.getProviderId());
         String source = logEntry.getReference();
-        long time = provider.prepareForRecovery(source);
+        Duration delay = provider.prepareForRecovery(source);
+        long time = delay.toMillis();
         if (time < 0) {
           throw new IllegalArgumentException(
               "Negative recovery retry delay from " + logEntry.getProviderId());
@@ -113,8 +113,6 @@ public class RecoveryManager {
         } else {
           initiateSort(logEntry, destination);
         }
-      } catch (FileNotFoundException e) {
-        log.debug("Unable to initiate log sort for {}: {}", logEntry.getReference(), e);
       } catch (Exception e) {
         log.warn("Failed to initiate log sort {}", logEntry.getReference(), e);
       } finally {

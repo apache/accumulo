@@ -92,7 +92,7 @@ public class WalStateManager {
     UNREFERENCED
   }
 
-  public record WalStatePath(WalState state, String providerId, String reference, UUID uniqueId) {
+  public record WalStateRef(WalState state, String providerId, String reference, UUID uniqueId) {
   }
 
   private final ZooReaderWriter zoo;
@@ -165,8 +165,6 @@ public class WalStateManager {
     try {
       zoo.overwritePersistentData(root() + "/" + tsi + "/" + entry.getUniqueID(),
           serialize(WalState.CLOSED, entry), -1);
-    } catch (KeeperException.NoNodeException e) {
-      // GC already removed the marker. Do not recreate it.
     } catch (KeeperException | InterruptedException e) {
       if (e instanceof InterruptedException) {
         Thread.currentThread().interrupt();
@@ -180,7 +178,7 @@ public class WalStateManager {
         entry.getUniqueID().toString(), entry.getReference())).getBytes(UTF_8);
   }
 
-  public static WalStatePath parse(byte[] data) {
+  public static WalStateRef parse(byte[] data) {
     Marker marker;
     try {
       marker = GSON.get().fromJson(new String(data, UTF_8), Marker.class);
@@ -190,13 +188,13 @@ public class WalStateManager {
     if (marker == null || marker.state() == null || marker.uuid() == null) {
       throw new IllegalArgumentException("Missing or invalid fields in WAL marker");
     }
-    UUID.fromString(marker.uuid());
+    UUID uuid = UUID.fromString(marker.uuid());
     LogEntry.validateReference(marker.providerId(), marker.reference());
-    return new WalStatePath(marker.state(), marker.providerId(), marker.reference(), uuid);
+    return new WalStateRef(marker.state(), marker.providerId(), marker.reference(), uuid);
   }
 
-  public static WalStatePath parse(byte[] data, UUID expectedId) {
-    WalStatePath result = parse(data);
+  public static WalStateRef parse(byte[] data, UUID expectedId) {
+    WalStateRef result = parse(data);
     if (!expectedId.equals(result.uniqueId())) {
       throw new IllegalArgumentException(
           "WAL marker UUID " + result.uniqueId() + " does not match its znode name " + expectedId);
@@ -224,7 +222,7 @@ public class WalStateManager {
 
         if (zdata != null) {
           UUID walId = UUID.fromString(child);
-          WalStatePath parts = parse(zdata, walId);
+          WalStateRef parts = parse(zdata, walId);
           if (parts.state() != WalState.UNREFERENCED) {
             result.add(LogEntry.fromReference(parts.providerId(), parts.reference(), walId));
           }
@@ -266,7 +264,7 @@ public class WalStateManager {
   }
 
   // garbage collector wants to know the state (open/closed) of a log, and the filename to delete
-  public WalStatePath state(TServerInstance instance, UUID uuid) throws WalMarkerException {
+  public WalStateRef state(TServerInstance instance, UUID uuid) throws WalMarkerException {
     try {
       String path = root() + "/" + instance + "/" + uuid;
       return parse(zoo.getData(path), uuid);
@@ -281,22 +279,22 @@ public class WalStateManager {
   /**
    * @return the state and path for all WAL markers.
    */
-  public Set<WalStatePath> getAllState() throws WalMarkerException {
-    Set<WalStatePath> result = new HashSet<>();
+  public Set<WalStateRef> getAllState() throws WalMarkerException {
+    Set<WalStateRef> result = new HashSet<>();
     forEachState(result::add);
     return result;
   }
 
   /** Visits existing markers without retaining all WAL IDs or states. */
-  public void forEachState(Consumer<WalStatePath> consumer) throws WalMarkerException {
+  public void forEachState(Consumer<WalStateRef> consumer) throws WalMarkerException {
     try {
-      String path = root();
-      for (String server : zoo.getChildren(path)) {
-        String serverPath = path + "/" + server;
+      String root = root();
+      for (String server : zoo.getChildren(root)) {
+        String serverPath = root + "/" + server;
         try {
-          for (String child : zoo.getChildren(serverPath)) {
+          for (String uuid : zoo.getChildren(serverPath)) {
             try {
-              consumer.accept(parse(zoo.getData(serverPath + "/" + child), UUID.fromString(child)));
+              consumer.accept(parse(zoo.getData(serverPath + "/" + uuid), UUID.fromString(uuid)));
             } catch (KeeperException.NoNodeException e) {
               // GC removed the marker after the children were listed.
             }

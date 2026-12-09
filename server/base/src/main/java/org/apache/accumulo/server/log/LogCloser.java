@@ -19,6 +19,7 @@
 package org.apache.accumulo.server.log;
 
 import java.io.IOException;
+import java.time.Duration;
 
 import org.apache.accumulo.core.conf.AccumuloConfiguration;
 import org.apache.accumulo.server.fs.VolumeManager;
@@ -44,6 +45,6 @@ public interface LogCloser {
    * @return amount of time to wait before retrying, 0 if succeeded
    * @throws IOException exception closing walog
    */
-  long close(AccumuloConfiguration conf, Configuration hadoopConf, VolumeManager fs, Path path)
+  Duration close(AccumuloConfiguration conf, Configuration hadoopConf, VolumeManager fs, Path path)
       throws IOException;
 }

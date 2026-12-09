@@ -19,9 +19,7 @@
 package org.apache.accumulo.server.log;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
-import static org.easymock.EasyMock.aryEq;
 import static org.easymock.EasyMock.createMock;
-import static org.easymock.EasyMock.eq;
 import static org.easymock.EasyMock.expect;
 import static org.easymock.EasyMock.expectLastCall;
 import static org.easymock.EasyMock.replay;
@@ -39,34 +37,11 @@ import org.apache.accumulo.core.tabletserver.log.LogEntry;
 import org.apache.accumulo.core.zookeeper.ZooSession;
 import org.apache.accumulo.server.ServerContext;
 import org.apache.accumulo.server.log.WalStateManager.WalState;
-import org.apache.zookeeper.KeeperException;
 import org.junit.jupiter.api.Test;
 
 import com.google.gson.JsonParser;
 
 class WalStateManagerTest {
-
-  @Test
-  void closesExistingMarkerWithoutReadingOrRecreatingIt() throws Exception {
-    ServerContext context = createMock(ServerContext.class);
-    ZooSession session = createMock(ZooSession.class);
-    ZooReaderWriter zoo = createMock(ZooReaderWriter.class);
-    var server = new TServerInstance("localhost:1234[SESSION]");
-    var entry = LogEntry.fromReference("custom", "object-key", UUID.randomUUID());
-    String path = WalStateManager.ZWALS + "/" + server + "/" + entry.getUniqueID();
-    byte[] data = WalStateManager.serialize(WalState.CLOSED, entry);
-    expect(context.getZooSession()).andReturn(session);
-    expect(session.asReaderWriter()).andReturn(zoo);
-    expect(zoo.exists(WalStateManager.ZWALS)).andReturn(true);
-    expect(zoo.overwritePersistentData(eq(path), aryEq(data), eq(-1))).andReturn(true)
-        .andThrow(new KeeperException.NoNodeException());
-    replay(context, session, zoo);
-
-    var manager = new WalStateManager(context);
-    manager.closeWal(server, entry);
-    manager.closeWal(server, entry);
-    verify(context, session, zoo);
-  }
 
   @Test
   void parseDefaultProviderWalState() {

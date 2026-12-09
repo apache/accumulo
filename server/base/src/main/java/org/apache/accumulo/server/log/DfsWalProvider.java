@@ -20,6 +20,7 @@ package org.apache.accumulo.server.log;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.time.Duration;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -112,7 +113,7 @@ public class DfsWalProvider implements WalProvider {
   }
 
   @Override
-  public long prepareForRecovery(String reference) throws IOException {
+  public Duration prepareForRecovery(String reference) throws IOException {
     prepares.incrementAndGet();
     return logCloser.close(context.getConfiguration(), context.getHadoopConf(),
         context.getVolumeManager(), new Path(reference));

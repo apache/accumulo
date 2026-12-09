@@ -19,6 +19,7 @@
 package org.apache.accumulo.server.log;
 
 import java.io.IOException;
+import java.time.Duration;
 
 import org.apache.accumulo.core.conf.AccumuloConfiguration;
 import org.apache.accumulo.server.fs.VolumeManager;
@@ -51,9 +52,9 @@ public class NoOpLogCloser implements LogCloser {
   }
 
   @Override
-  public long close(AccumuloConfiguration conf, Configuration hadoopConf, VolumeManager fs,
+  public Duration close(AccumuloConfiguration conf, Configuration hadoopConf, VolumeManager fs,
       Path path) throws IOException {
-    return 0;
+    return Duration.ZERO;
   }
 
 }

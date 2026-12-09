@@ -35,7 +35,7 @@ import org.apache.accumulo.core.spi.wal.WalProvider;
 import org.apache.accumulo.miniclusterImpl.MiniAccumuloConfigImpl;
 import org.apache.accumulo.server.log.DfsWalProvider;
 import org.apache.accumulo.server.log.WalStateManager;
-import org.apache.accumulo.server.log.WalStateManager.WalStatePath;
+import org.apache.accumulo.server.log.WalStateManager.WalStateRef;
 import org.apache.accumulo.test.TestIngest;
 import org.apache.accumulo.test.VerifyIngest;
 import org.apache.accumulo.test.VerifyIngest.VerifyParams;
@@ -104,14 +104,14 @@ public class InMemoryWalProviderIT extends ConfigurableMacBase {
       TestIngest.ingest(client, params);
       VerifyIngest.verifyIngest(client, params);
 
-      Set<WalStatePath> walStates = new WalStateManager(getServerContext()).getAllState();
+      Set<WalStateRef> walStates = new WalStateManager(getServerContext()).getAllState();
       var provider =
           getServerContext().getWalProviderRegistry().get(InMemoryWalProvider.PROVIDER_ID);
       assertTrue(getServerContext().getWalProviderRegistry().getIds()
           .containsAll(Set.of(DfsWalProvider.PROVIDER_ID, InMemoryWalProvider.PROVIDER_ID)));
       Set<String> walReferences = walStates.stream()
           .filter(state -> state.providerId().equals(InMemoryWalProvider.PROVIDER_ID))
-          .map(WalStatePath::reference).collect(Collectors.toSet());
+          .map(WalStateRef::reference).collect(Collectors.toSet());
       assertFalse(walReferences.isEmpty(), "SPI-created WALs should be present");
       for (String reference : walReferences) {
         assertTrue(provider.exists(reference), "SPI-created WAL should exist: " + reference);
