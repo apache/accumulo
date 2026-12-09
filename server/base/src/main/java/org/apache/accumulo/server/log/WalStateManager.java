@@ -190,10 +190,7 @@ public class WalStateManager {
     if (marker == null || marker.state() == null || marker.uuid() == null) {
       throw new IllegalArgumentException("Missing or invalid fields in WAL marker");
     }
-    UUID uuid = UUID.fromString(marker.uuid());
-    if (!uuid.toString().equals(marker.uuid())) {
-      throw new IllegalArgumentException("Malformed WAL UUID in marker: " + marker.uuid());
-    }
+    UUID.fromString(marker.uuid());
     LogEntry.validateReference(marker.providerId(), marker.reference());
     return new WalStatePath(marker.state(), marker.providerId(), marker.reference(), uuid);
   }
