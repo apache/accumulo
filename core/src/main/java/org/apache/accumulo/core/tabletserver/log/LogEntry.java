@@ -82,7 +82,6 @@ public final class LogEntry {
     validateMetadataColumn(key);
     Text qualifier = key.getColumnQualifier();
     Metadata metadata = parseMetadata(qualifier.toString());
-    // Keep the original key bytes, including any old fields such as tserverAddress.
     return new LogEntry(metadata.reference(), metadata.providerId(), validateUuid(metadata),
         qualifier);
   }
