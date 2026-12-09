@@ -76,9 +76,6 @@ public class ThriftProcessorTypes<C extends TServiceClient> extends ThriftClient
   private static final ThriftProcessorTypes<FateService.Client> FATE =
       new ThriftProcessorTypes<>(ThriftClientTypes.FATE);
 
-  // private static final ThriftProcessorTypes<GCMonitorService.Client> GC =
-  // new ThriftProcessorTypes<>(ThriftClientTypes.GC);
-
   private static final ThriftProcessorTypes<ManagerClientService.Client> MANAGER =
       new ThriftProcessorTypes<>(ThriftClientTypes.MANAGER);
 
