@@ -36,7 +36,7 @@ public class ConditionalWriterConfig {
 
   private static final Long DEFAULT_TIMEOUT = getDefaultTimeout();
   private static final Integer DEFAULT_MAX_WRITE_THREADS =
-      Integer.parseInt(CONDITIONAL_WRITER_THREADS_MAX.getDefaultValue());
+      ConfigurationTypeHelper.getNumThreads(CONDITIONAL_WRITER_THREADS_MAX.getDefaultValue());
 
   private Long timeout = null;
   private Integer maxWriteThreads = null;

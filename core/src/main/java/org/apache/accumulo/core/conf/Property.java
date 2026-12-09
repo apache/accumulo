@@ -1433,7 +1433,7 @@ public enum Property {
       "compaction.coordinator.compactor.dead.check.interval", "5m", PropertyType.TIMEDURATION,
       "The interval at which to check for dead compactors.", "2.1.0"),
   COMPACTION_COORDINATOR_COMPACTOR_WAKEUP_THREADS("compaction.coordinator.compactor.wakeup.threads",
-      "0", PropertyType.THREAD_COUNT,
+      "1", PropertyType.THREAD_COUNT,
       "The number of threads the Coordinator should use to wake Compactors that are in a wait state. A value of zero"
           + " disables Compactor wake up. Enabling this feature will cause Compactors in a long wait state (see"
           + " COMPACTOR_MAX_JOB_WAIT_TIME) to check in with the Coordinator for work.",
