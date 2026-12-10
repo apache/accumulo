@@ -189,7 +189,7 @@ public class CompactionPluginUtils {
           @Override
           public Optional<SortedKeyValueIterator<Key,Value>> getSample(CompactableFile cf,
               SamplerConfiguration sc) {
-            
+
             try {
               var file = CompactableFileImpl.toStoredTabletFile(cf);
               FileSystem fs = context.getVolumeManager().getFileSystemByPath(file.getPath());
