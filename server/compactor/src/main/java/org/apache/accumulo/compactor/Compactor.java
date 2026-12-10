@@ -160,7 +160,7 @@ public class Compactor extends AbstractServer implements MetricsProducer, Compac
      * Unable to create a constructor in an anonymous class so this method serves to initialize the
      * object so that {@code #getFileCompactor()} returns a non-null reference.
      */
-    void initialize() throws RetriesExceededException;
+    void initialize();
 
     AtomicReference<FileCompactor> getFileCompactor();
 
@@ -654,7 +654,7 @@ public class Compactor extends AbstractServer implements MetricsProducer, Compac
       private volatile Timer compactionStartTime;
 
       @Override
-      public void initialize() throws RetriesExceededException {
+      public void initialize() {
         LOG.info("Starting up compaction runnable for job: {}", job);
         this.compactionStartTime = Timer.startNew();
         TCompactionStatusUpdate update = new TCompactionStatusUpdate(TCompactionState.STARTED,
@@ -1000,56 +1000,53 @@ public class Compactor extends AbstractServer implements MetricsProducer, Compac
           try {
             // Need to call FileCompactorRunnable.initialize after calling JOB_HOLDER.set
             fcr.initialize();
-          } catch (RetriesExceededException e) {
+          } catch (RuntimeException e) {
             LOG.error(
                 "Error starting FileCompactableRunnable, cancelling compaction and moving to next job.",
                 e);
-            try {
-              cancel(job.getExternalCompactionId());
-            } catch (TException e1) {
-              LOG.error("Error cancelling compaction.", e1);
-            }
-            continue;
+            err.set(e);
           }
 
-          compactionThread.start(); // start the compactionThread
-          started.await(); // wait until the compactor is started
-          final long inputEntries = totalInputEntries.sum();
-          final long waitTime = calculateProgressCheckTime(totalInputBytes.sum());
-          LOG.debug("Progress checks will occur every {} seconds", waitTime);
-          String percentComplete = "unknown";
+          if (err.get() == null) {
+            compactionThread.start(); // start the compactionThread
+            started.await(); // wait until the compactor is started
+            final long inputEntries = totalInputEntries.sum();
+            final long waitTime = calculateProgressCheckTime(totalInputBytes.sum());
+            LOG.debug("Progress checks will occur every {} seconds", waitTime);
+            String percentComplete = "unknown";
 
-          while (!stopped.await(waitTime, TimeUnit.SECONDS)) {
-            List<CompactionInfo> running =
-                org.apache.accumulo.server.compaction.FileCompactor.getRunningCompactions();
-            if (!running.isEmpty()) {
-              // Compaction has started. There should only be one in the list
-              CompactionInfo info = running.get(0);
-              if (info != null) {
-                final long entriesRead = info.getEntriesRead();
-                final long entriesWritten = info.getEntriesWritten();
-                if (inputEntries > 0) {
-                  percentComplete = Float.toString((entriesRead / (float) inputEntries) * 100);
+            while (!stopped.await(waitTime, TimeUnit.SECONDS)) {
+              List<CompactionInfo> running =
+                  org.apache.accumulo.server.compaction.FileCompactor.getRunningCompactions();
+              if (!running.isEmpty()) {
+                // Compaction has started. There should only be one in the list
+                CompactionInfo info = running.get(0);
+                if (info != null) {
+                  final long entriesRead = info.getEntriesRead();
+                  final long entriesWritten = info.getEntriesWritten();
+                  if (inputEntries > 0) {
+                    percentComplete = Float.toString((entriesRead / (float) inputEntries) * 100);
+                  }
+                  String message = String.format(
+                      "Compaction in progress, read %d of %d input entries ( %s %s ), written %d entries",
+                      entriesRead, inputEntries, percentComplete, "%", entriesWritten);
+                  watcher.run();
+                  LOG.debug("Compaction progress: {}.", message);
+                  TCompactionStatusUpdate update = new TCompactionStatusUpdate(
+                      TCompactionState.IN_PROGRESS, message, inputEntries, entriesRead,
+                      entriesWritten, fcr.getCompactionAge().toNanos());
+                  updateCompactionState(job, update);
                 }
-                String message = String.format(
-                    "Compaction in progress, read %d of %d input entries ( %s %s ), written %d entries",
-                    entriesRead, inputEntries, percentComplete, "%", entriesWritten);
-                watcher.run();
-                LOG.debug("Compaction progress: {}.", message);
-                TCompactionStatusUpdate update =
-                    new TCompactionStatusUpdate(TCompactionState.IN_PROGRESS, message, inputEntries,
-                        entriesRead, entriesWritten, fcr.getCompactionAge().toNanos());
-                updateCompactionState(job, update);
+              } else {
+                LOG.debug("Waiting on compaction thread to finish, but no RUNNING compaction");
               }
-            } else {
-              LOG.debug("Waiting on compaction thread to finish, but no RUNNING compaction");
             }
+            compactionThread.join();
+            LOG.trace("Compaction thread finished.");
+            // Run the watcher again to clear out the finished compaction and set the
+            // stuck count to zero.
+            watcher.run();
           }
-          compactionThread.join();
-          LOG.trace("Compaction thread finished.");
-          // Run the watcher again to clear out the finished compaction and set the
-          // stuck count to zero.
-          watcher.run();
 
           if (err.get() != null) {
             // maybe the error occurred because the table was deleted or something like that, so
