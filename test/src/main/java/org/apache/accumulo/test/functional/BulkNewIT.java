@@ -29,7 +29,6 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.math.BigInteger;
@@ -47,7 +46,6 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
-import java.util.Optional;
 import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeSet;
@@ -1345,6 +1343,18 @@ public class BulkNewIT extends SharedMiniClusterBase {
     }
   }
 
+  /**
+   * Makes the client and the returned file system use RawLocalFileSystem like the servers do,
+   * avoiding .crc files that the servers would see as extraneous.
+   */
+  private FileSystem useRawLocalFileSystem(ClientContext ctx) throws IOException {
+    Configuration conf = ctx.getHadoopConf();
+    conf.set("fs.file.impl", RawLocalFileSystem.class.getName());
+    // the file system cache ignores configuration, so bypass it
+    conf.setBoolean("fs.file.impl.disable.cache", true);
+    return new Path(rootPath).getFileSystem(conf);
+  }
+
   @Test
   public void testInPlaceFilesCustomDirName() throws Exception {
     try (AccumuloClient c = Accumulo.newClient().from(getClientProps()).build()) {
@@ -1354,7 +1364,7 @@ public class BulkNewIT extends SharedMiniClusterBase {
       String dir2 = rootPath + "/" + Constants.BULK_EXT_PREFIX + "5";
       Path path1 = new Path(dir1);
       Path path2 = new Path(dir2);
-      FileSystem fs = getCluster().getFileSystem();
+      FileSystem fs = useRawLocalFileSystem(ctx);
       fs.mkdirs(path1);
       fs.mkdirs(path2);
 
@@ -1388,6 +1398,47 @@ public class BulkNewIT extends SharedMiniClusterBase {
   }
 
   @Test
+  public void testInPlaceFilesExtraneousFiles() throws Exception {
+    try (AccumuloClient c = Accumulo.newClient().from(getClientProps()).build()) {
+      var ctx = (ClientContext) c;
+
+      String dir = rootPath + "/" + c.tableOperations().allocateBulkDirectory();
+      Path path = new Path(dir);
+      FileSystem fs = useRawLocalFileSystem(ctx);
+      fs.mkdirs(path);
+
+      writeData(fs, dir + "/f1.", aconf, 0, 99);
+      Path successFile = new Path(path, "_SUCCESS");
+      fs.create(successFile).close();
+      Path subDir = new Path(path, "_logs");
+      fs.mkdirs(subDir);
+
+      var exception = assertThrows(AccumuloException.class, () -> c.tableOperations()
+          .importDirectory(dir).to(tableName).useFilesInPlace(true).load());
+      assertTrue(exception.getMessage().contains("not in the load plan"), exception::getMessage);
+      assertTrue(exception.getMessage().contains("_SUCCESS"), exception::getMessage);
+      assertTrue(exception.getMessage().contains("_logs"), exception::getMessage);
+
+      // the failed import reserves and imports nothing
+      assertEquals(Set.of(), listReservedBulkExtDirs(ctx));
+      try (var scanner = c.createScanner(tableName)) {
+        assertTrue(scanner.stream().findAny().isEmpty());
+      }
+
+      // the same directory imports once the extraneous entries are removed
+      fs.delete(successFile, false);
+      fs.delete(subDir, true);
+      c.tableOperations().importDirectory(dir).to(tableName).useFilesInPlace(true).load();
+      assertEquals(Set.of(new Path(dir).getName()), listReservedBulkExtDirs(ctx));
+      verifyData(c, tableName, 0, 99, false);
+
+      c.tableOperations().delete(tableName);
+      Wait.waitFor(() -> !fs.exists(path));
+      Wait.waitFor(() -> listReservedBulkExtDirs(ctx).isEmpty());
+    }
+  }
+
+  @Test
   public void testInPlaceFiles() throws Exception {
     try (AccumuloClient c = Accumulo.newClient().from(getClientProps()).build()) {
       var ctx = (ClientContext) c;
@@ -1396,7 +1447,7 @@ public class BulkNewIT extends SharedMiniClusterBase {
       String dir2 = rootPath + "/" + c.tableOperations().allocateBulkDirectory();
       Path path1 = new Path(dir1);
       Path path2 = new Path(dir2);
-      FileSystem fs = getCluster().getFileSystem();
+      FileSystem fs = useRawLocalFileSystem(ctx);
       fs.mkdirs(path1);
       fs.mkdirs(path2);
 
@@ -1469,17 +1520,6 @@ public class BulkNewIT extends SharedMiniClusterBase {
           new CompactionConfig().setWait(true).setEndRow(new Text("0499")));
       verifyData(c, tableName, 0, 100 * 10 - 1, false);
 
-      // RawLocalFilesystem does not seem to delete the .crc files when a file is deleted. Remove
-      // the crc files so the GC can delete the bulk dir.
-      for (var path : List.of(path1, path2)) {
-        for (var file : Optional
-            .ofNullable(java.nio.file.Path.of(path.toUri()).toFile().listFiles())
-            .orElse(new File[0])) {
-          if (file.getName().endsWith(".crc")) {
-            assertTrue(file.delete());
-          }
-        }
-      }
       // ensure GC works with external files, should delete the files and directory for the first
       // bulk import after the compaction
       Wait.waitFor(() -> !fs.exists(path1));

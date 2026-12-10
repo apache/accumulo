@@ -23,13 +23,16 @@ import static org.apache.accumulo.core.metadata.schema.TabletMetadata.ColumnType
 
 import java.io.IOException;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
+import java.util.stream.Collectors;
 
 import org.apache.accumulo.core.Constants;
 import org.apache.accumulo.core.clientImpl.AcceptableThriftTableOperationException;
@@ -65,6 +68,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.google.common.annotations.VisibleForTesting;
+import com.google.common.collect.Sets;
 
 /**
  * Prepare bulk import directory. This REPO creates a bulk directory in Accumulo, list all the files
@@ -263,6 +267,7 @@ public class PrepBulkImport extends AbstractBulkFateOperation {
     checkForMerge(env.getContext(), fateId);
 
     if (bulkInfo.useFilesInPlace) {
+      checkForExtraneousFiles(env.getVolumeManager());
       bulkInfo.bulkDir = bulkInfo.sourceDir;
       return new LoadFiles(bulkInfo);
     } else {
@@ -299,6 +304,48 @@ public class PrepBulkImport extends AbstractBulkFateOperation {
       // return the next step, which will move files
       return new BulkImportMove(bulkInfo);
     }
+  }
+
+  /**
+   * Ensures an in place bulk directory only contains files in the load mapping. Anything else would
+   * later prevent the garbage collector from deleting the directory.
+   *
+   * @throws AcceptableThriftTableOperationException if the directory contains extraneous entries
+   */
+  private void checkForExtraneousFiles(VolumeManager fs)
+      throws AcceptableThriftTableOperationException, IOException {
+    Path bulkDir = new Path(bulkInfo.sourceDir);
+
+    Set<String> expected = new HashSet<>();
+    expected.add(Constants.BULK_LOAD_MAPPING);
+    try (LoadMappingIterator lmi =
+        BulkSerialize.readLoadMapping(bulkDir.toString(), bulkInfo.tableId, fs::open)) {
+      lmi.forEachRemaining(
+          entry -> entry.getValue().forEach(fileInfo -> expected.add(fileInfo.getFileName())));
+    }
+
+    Set<String> found = new HashSet<>();
+    for (FileStatus status : fs.listStatus(bulkDir)) {
+      found.add(status.getPath().getName());
+    }
+
+    final Set<String> extraneous = Sets.difference(found, expected);
+
+    if (extraneous.isEmpty()) {
+      return; // all good, no extras
+    }
+
+    int maxToShow = 10;
+    String message = "Bulk directory " + bulkDir
+        + " contains files or directories that are not in the load plan, remove them and retry: "
+        + extraneous.stream().limit(maxToShow).collect(Collectors.joining(", "));
+    int notShown = extraneous.size() - maxToShow;
+    if (notShown > 0) {
+      message += " and " + notShown + " more";
+    }
+
+    throw new AcceptableThriftTableOperationException(bulkInfo.tableId.canonical(), null,
+        TableOperation.BULK_IMPORT, TableOperationExceptionType.BULK_BAD_INPUT_DIRECTORY, message);
   }
 
   private Path createNewBulkDir(ServerContext context, VolumeManager fs, TableId tableId)
