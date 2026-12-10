@@ -16,14 +16,24 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-package org.apache.accumulo.core.rpc.clients;
+package org.apache.accumulo.test.compaction;
 
-import org.apache.accumulo.core.gc.thrift.GCMonitorService.Client;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 
-public class GCMonitorServiceThriftClient extends ThriftClientTypes<Client> {
+import org.apache.accumulo.core.cli.ServerOpts;
 
-  GCMonitorServiceThriftClient(String serviceName) {
-    super(serviceName, new Client.Factory());
+public class ExternalDoNothingCompactorNoCancel extends ExternalDoNothingCompactor {
+  ExternalDoNothingCompactorNoCancel(ServerOpts opts, String[] args) {
+    super(opts, args);
   }
 
+  @Override
+  protected void startCancelChecker(ScheduledThreadPoolExecutor schedExecutor,
+      long timeBetweenChecks) {}
+
+  public static void main(String[] args) throws Exception {
+    try (var compactor = new ExternalDoNothingCompactorNoCancel(new ServerOpts(), args)) {
+      compactor.runServer();
+    }
+  }
 }

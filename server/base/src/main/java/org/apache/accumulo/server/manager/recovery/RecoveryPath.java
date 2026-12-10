@@ -20,6 +20,7 @@ package org.apache.accumulo.server.manager.recovery;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.UUID;
@@ -82,8 +83,8 @@ public final class RecoveryPath {
     if (selectedDirectory != null) {
       return selectedDirectory.path();
     } else {
-      throw new IllegalStateException(
-          "Unable to determine recovery volume for " + id + " from directories: " + directories);
+      throw new IllegalStateException("Unable to determine recovery volume for " + id
+          + " from directories: " + Arrays.toString(directories));
     }
   }
 

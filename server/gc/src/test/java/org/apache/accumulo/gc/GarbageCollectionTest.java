@@ -47,6 +47,7 @@ import org.apache.accumulo.core.manager.state.tables.TableState;
 import org.apache.accumulo.core.metadata.SystemTables;
 import org.apache.accumulo.core.metadata.schema.Ample;
 import org.apache.accumulo.core.metadata.schema.Ample.GcCandidateType;
+import org.apache.accumulo.gc.metrics.GcCycleMetrics;
 import org.apache.hadoop.fs.Path;
 import org.junit.jupiter.api.Test;
 
@@ -1235,4 +1236,27 @@ public class GarbageCollectionTest {
     assertDoesNotThrow(() -> badRefTest("hdfs://foo.com:6000/accumulo/tbls/b-0003/F00.rf"));
   }
 
+  @Test
+  void snapshotsAreIndependentOfLaterChanges() {
+    GcCycleMetrics metrics = new GcCycleMetrics();
+    GcCycleStats fileStats = new GcCycleStats();
+    fileStats.setCandidates(1);
+    fileStats.setDeleted(2);
+    GcCycleStats walStats = new GcCycleStats();
+    walStats.setCandidates(3);
+    walStats.setDeleted(4);
+
+    metrics.setLastCollect(fileStats);
+    metrics.setLastWalCollect(walStats);
+
+    fileStats.setCandidates(10);
+    fileStats.setDeleted(20);
+    walStats.setCandidates(30);
+    walStats.setDeleted(40);
+
+    assertEquals(1, metrics.getLastCollect().getCandidates());
+    assertEquals(2, metrics.getLastCollect().getDeleted());
+    assertEquals(3, metrics.getLastWalCollect().getCandidates());
+    assertEquals(4, metrics.getLastWalCollect().getDeleted());
+  }
 }

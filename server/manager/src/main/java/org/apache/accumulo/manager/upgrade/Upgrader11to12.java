@@ -109,7 +109,6 @@ import org.apache.accumulo.server.init.InitialConfiguration;
 import org.apache.accumulo.server.log.DfsWalProvider;
 import org.apache.accumulo.server.log.HadoopLogCloser;
 import org.apache.accumulo.server.log.WalStateManager;
-import org.apache.accumulo.server.util.FindCompactionTmpFiles.DeleteStats;
 import org.apache.accumulo.server.util.PropUtil;
 import org.apache.hadoop.fs.FileStatus;
 import org.apache.hadoop.fs.Path;
@@ -395,7 +394,7 @@ public class Upgrader11to12 implements Upgrader {
     LOG.info("Removing bulk file columns from metadata table");
     removeBulkFileColumnsFromTable(context, SystemTables.METADATA.tableName());
     LOG.info("Removing major compaction temp files from prior versions");
-    deleteCompactionTempFiles(context, new DeleteStats(), new HashSet<Path>());
+    deleteCompactionTempFiles(context, new HashSet<Path>());
     LOG.info("Updating GC candidates in metadata table");
     upgradeGcCandidates(context, SystemTables.METADATA.tableName());
   }
@@ -1276,8 +1275,11 @@ public class Upgrader11to12 implements Upgrader {
         "Moving table properties from system configuration to namespace configurations complete.");
   }
 
+  public record DeleteStats(long success, long failure, long error) {
+  }
+
   @VisibleForTesting
-  public void deleteCompactionTempFiles(final ServerContext ctx, final DeleteStats stats,
+  public DeleteStats deleteCompactionTempFiles(final ServerContext ctx,
       final Collection<Path> deletedFiles) {
 
     final String pattern = "/tables/*/*/*.rf_tmp";
@@ -1351,6 +1353,10 @@ public class Upgrader11to12 implements Upgrader {
     });
     delSvc.shutdown();
 
+    long success = 0;
+    long failure = 0;
+    long error = 0;
+
     while (delFutures.size() > 0) {
       Iterator<Future<Boolean>> iter = delFutures.iterator();
       while (iter.hasNext()) {
@@ -1359,12 +1365,12 @@ public class Upgrader11to12 implements Upgrader {
           iter.remove();
           try {
             if (future.get()) {
-              stats.success++;
+              success++;
             } else {
-              stats.failure++;
+              failure++;
             }
           } catch (InterruptedException | ExecutionException e) {
-            stats.error++;
+            error++;
             LOG.error("Error deleting a compaction tmp file", e);
           }
         }
@@ -1377,7 +1383,8 @@ public class Upgrader11to12 implements Upgrader {
     }
     deletedFiles.addAll(filesDeleted);
     LOG.info("Deletion of compaction tmp files completed. Success:{}, Failure:{}, Error:{}",
-        stats.success, stats.failure, stats.error);
+        success, failure, error);
+    return new DeleteStats(success, failure, error);
   }
 
   private static final String ALL_VOLUMES_PREFIX = "agcav:/";

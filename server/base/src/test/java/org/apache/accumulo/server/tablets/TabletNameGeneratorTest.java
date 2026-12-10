@@ -30,7 +30,6 @@ import org.apache.accumulo.core.data.InstanceId;
 import org.apache.accumulo.core.data.TableId;
 import org.apache.accumulo.core.dataImpl.KeyExtent;
 import org.apache.accumulo.core.metadata.ReferencedTabletFile;
-import org.apache.accumulo.core.metadata.schema.ExternalCompactionId;
 import org.apache.accumulo.core.util.cache.Caches;
 import org.apache.accumulo.server.ServerContext;
 import org.apache.accumulo.server.conf.TableConfiguration;
@@ -54,33 +53,34 @@ public class TabletNameGeneratorTest {
     ConfigurationCopy conf = new ConfigurationCopy();
 
     TableConfiguration tableConf = EasyMock.createMock(TableConfiguration.class);
-    EasyMock.expect(tableConf.get(Property.TABLE_FILE_TYPE)).andReturn("rf");
+    EasyMock.expect(tableConf.get(Property.TABLE_FILE_TYPE)).andReturn("rf").anyTimes();
 
     VolumeManager vm = EasyMock.createMock(VolumeManager.class);
     EasyMock.expect(
         vm.choose(EasyMock.isA(VolumeChooserEnvironmentImpl.class), EasyMock.eq(Set.of(baseUri))))
-        .andReturn(baseUri);
+        .andReturn(baseUri).anyTimes();
 
     UniqueNameAllocator allocator = EasyMock.createMock(UniqueNameAllocator.class);
-    EasyMock.expect(allocator.getNextName()).andReturn("NextFileName");
+    EasyMock.expect(allocator.getNextName()).andReturn("NextFileName").anyTimes();
 
     ServerContext context = EasyMock.createMock(ServerContext.class);
     EasyMock.expect(context.getInstanceID()).andReturn(InstanceId.of(instanceId)).anyTimes();
-    EasyMock.expect(context.getConfiguration()).andReturn(conf);
-    EasyMock.expect(context.getTableConfiguration(tid)).andReturn(tableConf);
-    EasyMock.expect(context.getCaches()).andReturn(Caches.getInstance());
-    EasyMock.expect(context.getVolumeManager()).andReturn(vm);
-    EasyMock.expect(context.getBaseUris()).andReturn(Set.of(baseUri));
-    EasyMock.expect(context.getUniqueNameAllocator()).andReturn(allocator);
+    EasyMock.expect(context.getConfiguration()).andReturn(conf).anyTimes();
+    EasyMock.expect(context.getTableConfiguration(tid)).andReturn(tableConf).anyTimes();
+    EasyMock.expect(context.getCaches()).andReturn(Caches.getInstance()).anyTimes();
+    EasyMock.expect(context.getVolumeManager()).andReturn(vm).anyTimes();
+    EasyMock.expect(context.getBaseUris()).andReturn(Set.of(baseUri)).anyTimes();
+    EasyMock.expect(context.getUniqueNameAllocator()).andReturn(allocator).anyTimes();
 
     Consumer<String> dirCreator = (dir) -> {};
-    ExternalCompactionId ecid = ExternalCompactionId.generate(UUID.randomUUID());
 
     EasyMock.replay(tableConf, vm, allocator, context);
 
-    ReferencedTabletFile rtf = TabletNameGenerator.getNextDataFilenameForMajc(false, context, ke1,
-        dirName, dirCreator, ecid);
-    assertEquals("ANextFileName.rf_tmp_" + ecid.canonical(), rtf.getFileName());
+    ReferencedTabletFile rtf =
+        TabletNameGenerator.getNextDataFilenameForMajc(false, context, ke1, dirName, dirCreator);
+    assertEquals("ANextFileName.rf", rtf.getFileName());
+    rtf = TabletNameGenerator.getNextDataFilenameForMajc(true, context, ke1, dirName, dirCreator);
+    assertEquals("CNextFileName.rf", rtf.getFileName());
 
     EasyMock.verify(tableConf, vm, allocator, context);
 

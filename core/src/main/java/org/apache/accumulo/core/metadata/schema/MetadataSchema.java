@@ -676,8 +676,14 @@ public class MetadataSchema {
       // put the compaction id first in the row because its uuid will spread out nicely and avoid
       // hot spotting
       return getRowPrefix() + "#" + rc.id().canonical() + "#" + rc.table().canonical() + "#"
-          + rc.dir();
+          + rc.outputFile();
 
+    }
+
+    public static Mutation mutation(Ample.OrphanedCompaction rc) {
+      Mutation m = new Mutation(encodeRow(rc));
+      m.put("", "", "");
+      return m;
     }
   }
 }

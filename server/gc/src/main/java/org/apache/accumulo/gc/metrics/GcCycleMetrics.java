@@ -22,10 +22,9 @@ import java.time.Duration;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
-import org.apache.accumulo.core.gc.thrift.GcCycleStats;
+import org.apache.accumulo.gc.GcCycleStats;
 
 /**
- * Wrapper class for GcCycleStats so that underlying thrift code in GcCycleStats is not modified.
  * Provides Thread safe access to the gc cycle stats for metrics reporting.
  */
 public class GcCycleMetrics {
@@ -45,7 +44,7 @@ public class GcCycleMetrics {
    *
    * @return the statistics for the last gc run.
    */
-  GcCycleStats getLastCollect() {
+  public GcCycleStats getLastCollect() {
     return lastCollect.get();
   }
 
@@ -64,7 +63,7 @@ public class GcCycleMetrics {
    *
    * @return the last wal collection statistics.
    */
-  GcCycleStats getLastWalCollect() {
+  public GcCycleStats getLastWalCollect() {
     return lastWalCollect.get();
   }
 

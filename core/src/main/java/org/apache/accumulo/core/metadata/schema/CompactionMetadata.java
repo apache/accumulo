@@ -35,7 +35,7 @@ import org.apache.accumulo.core.spi.compaction.CompactionKind;
 public class CompactionMetadata {
 
   private final Set<StoredTabletFile> jobFiles;
-  private final ReferencedTabletFile compactTmpName;
+  private final ReferencedTabletFile outputFile;
   private final String compactorId;
   private final CompactionKind kind;
   private final short priority;
@@ -43,11 +43,11 @@ public class CompactionMetadata {
   private final boolean propagateDeletes;
   private final FateId fateId;
 
-  public CompactionMetadata(Set<StoredTabletFile> jobFiles, ReferencedTabletFile compactTmpName,
+  public CompactionMetadata(Set<StoredTabletFile> jobFiles, ReferencedTabletFile outputFile,
       String compactorId, CompactionKind kind, short priority, ResourceGroupId ceid,
       boolean propagateDeletes, FateId fateId) {
     this.jobFiles = Objects.requireNonNull(jobFiles);
-    this.compactTmpName = Objects.requireNonNull(compactTmpName);
+    this.outputFile = Objects.requireNonNull(outputFile);
     this.compactorId = Objects.requireNonNull(compactorId);
     this.kind = Objects.requireNonNull(kind);
     this.priority = priority;
@@ -65,8 +65,8 @@ public class CompactionMetadata {
     return jobFiles;
   }
 
-  public ReferencedTabletFile getCompactTmpName() {
-    return compactTmpName;
+  public ReferencedTabletFile getOutputFile() {
+    return outputFile;
   }
 
   public String getCompactorId() {
@@ -110,7 +110,7 @@ public class CompactionMetadata {
     GSonData jData = new GSonData();
 
     jData.inputs = jobFiles.stream().map(StoredTabletFile::getMetadata).collect(toList());
-    jData.tmp = compactTmpName.insert().getMetadata();
+    jData.tmp = outputFile.insert().getMetadata();
     jData.compactor = compactorId;
     jData.kind = kind.name();
     jData.groupId = cgid.toString();
