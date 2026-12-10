@@ -78,6 +78,7 @@ class BulkImportMove extends AbstractBulkFateOperation {
     try {
       Map<String,String> oldToNewNameMap =
           BulkSerialize.readRenameMap(bulkDir.toString(), fs::open);
+      env.getContext().getAmple().addBulkLoadInProgressFlag(bulkDir, fateId);
       moveFiles(fateId, sourceDir, bulkDir, env, fs, oldToNewNameMap);
 
       return new LoadFiles(bulkInfo);
@@ -93,7 +94,7 @@ class BulkImportMove extends AbstractBulkFateOperation {
    */
   private void moveFiles(FateId fateId, Path sourceDir, Path bulkDir, FateEnv env,
       final VolumeManager fs, Map<String,String> renames) throws Exception {
-    env.getContext().getAmple().addBulkLoadInProgressFlag(bulkDir, fateId);
+
     Map<Path,Path> oldToNewMap = new HashMap<>(renames.size(), 1.0f);
 
     for (Map.Entry<String,String> renameEntry : renames.entrySet()) {
