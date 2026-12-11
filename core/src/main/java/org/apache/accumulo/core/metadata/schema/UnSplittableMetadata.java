@@ -38,14 +38,21 @@ import com.google.common.hash.Hashing;
 public class UnSplittableMetadata {
 
   private final HashCode hashOfSplitParameters;
+  private final Reason reason;
 
-  private UnSplittableMetadata(KeyExtent keyExtent, long splitThreshold, long maxEndRowSize,
-      int maxFilesToOpen, Set<StoredTabletFile> files) {
-    this(calculateSplitParamsHash(keyExtent, splitThreshold, maxEndRowSize, maxFilesToOpen, files));
+  public enum Reason {
+    TOO_MANY_FILES, LONG_ROW_FIELD, ROW_MANY_COLS, NO_SPLIT_POINTS
   }
 
-  private UnSplittableMetadata(HashCode hashOfSplitParameters) {
+  private UnSplittableMetadata(KeyExtent keyExtent, long splitThreshold, long maxEndRowSize,
+      int maxFilesToOpen, Set<StoredTabletFile> files, Reason reason) {
+    this(calculateSplitParamsHash(keyExtent, splitThreshold, maxEndRowSize, maxFilesToOpen, files),
+        reason);
+  }
+
+  private UnSplittableMetadata(HashCode hashOfSplitParameters, Reason reason) {
     this.hashOfSplitParameters = Objects.requireNonNull(hashOfSplitParameters);
+    this.reason = Objects.requireNonNull(reason);
   }
 
   @Override
@@ -57,12 +64,21 @@ public class UnSplittableMetadata {
       return false;
     }
     UnSplittableMetadata that = (UnSplittableMetadata) o;
-    return Objects.equals(hashOfSplitParameters, that.hashOfSplitParameters);
+    return Objects.equals(hashOfSplitParameters, that.hashOfSplitParameters)
+        && reason == that.reason;
+  }
+
+  public boolean hashEquals(UnSplittableMetadata other) {
+    return other != null && hashOfSplitParameters.equals(other.hashOfSplitParameters);
+  }
+
+  public Reason getReason() {
+    return reason;
   }
 
   @Override
   public int hashCode() {
-    return Objects.hash(hashOfSplitParameters);
+    return Objects.hash(hashOfSplitParameters, reason);
   }
 
   @Override
@@ -72,6 +88,10 @@ public class UnSplittableMetadata {
 
   public String toBase64() {
     return Base64.getEncoder().encodeToString(hashOfSplitParameters.asBytes());
+  }
+
+  public String toValue() {
+    return toBase64() + "," + reason.name();
   }
 
   private static HashCode calculateSplitParamsHash(KeyExtent keyExtent, long splitThreshold,
@@ -92,14 +112,23 @@ public class UnSplittableMetadata {
   }
 
   public static UnSplittableMetadata toUnSplittable(KeyExtent keyExtent, long splitThreshold,
-      long maxEndRowSize, int maxFilesToOpen, Set<StoredTabletFile> files) {
-    return new UnSplittableMetadata(keyExtent, splitThreshold, maxEndRowSize, maxFilesToOpen,
-        files);
+      long maxEndRowSize, int maxFilesToOpen, Set<StoredTabletFile> files, Reason reason) {
+    return new UnSplittableMetadata(keyExtent, splitThreshold, maxEndRowSize, maxFilesToOpen, files,
+        reason);
   }
 
-  public static UnSplittableMetadata toUnSplittable(String base64HashOfSplitParameters) {
-    return new UnSplittableMetadata(
-        HashCode.fromBytes(Base64.getDecoder().decode(base64HashOfSplitParameters)));
+  public static UnSplittableMetadata toUnSplittable(String value) {
+    int separator = value.indexOf(',');
+    if (separator <= 0 || separator != value.lastIndexOf(',') || separator == value.length() - 1) {
+      throw new IllegalArgumentException("Invalid unsplittable value");
+    }
+    String hash = value.substring(0, separator);
+    Reason reason = Reason.valueOf(value.substring(separator + 1));
+    byte[] hashBytes = Base64.getDecoder().decode(hash);
+    if (hashBytes.length != 16) {
+      throw new IllegalArgumentException("Invalid unsplittable hash");
+    }
+    return new UnSplittableMetadata(HashCode.fromBytes(hashBytes), reason);
   }
 
   private static byte[] serializeKeyExtent(KeyExtent keyExtent) {
