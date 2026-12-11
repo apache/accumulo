@@ -97,6 +97,8 @@ import org.apache.hadoop.io.Text;
 import org.easymock.EasyMock;
 import org.junit.jupiter.api.Test;
 
+import com.google.common.net.HostAndPort;
+
 public class MergeTabletsTest {
 
   private static final TableId tableId = TableId.of("789");
@@ -187,8 +189,17 @@ public class MergeTabletsTest {
     EasyMock.expect(lastTabletMeta.getLogs()).andReturn(List.of()).atLeastOnce();
     EasyMock.expect(lastTabletMeta.hasMerged()).andReturn(false).atLeastOnce();
     EasyMock.expect(lastTabletMeta.getCloned()).andReturn(null).atLeastOnce();
-    Map<ExternalCompactionId,CompactionMetadata> compactions = EasyMock.mock(Map.class);
-    EasyMock.expect(compactions.keySet()).andReturn(Set.of(cid1, cid2, cid3)).anyTimes();
+    CompactionMetadata cm1 = EasyMock.mock(CompactionMetadata.class);
+    EasyMock.expect(cm1.getOutputFile()).andReturn(newSTF(1000).getTabletFile()).atLeastOnce();
+    EasyMock.expect(cm1.getCompactorId()).andReturn("localhost:9000").atLeastOnce();
+    CompactionMetadata cm2 = EasyMock.mock(CompactionMetadata.class);
+    EasyMock.expect(cm2.getOutputFile()).andReturn(newSTF(1001).getTabletFile()).atLeastOnce();
+    EasyMock.expect(cm2.getCompactorId()).andReturn("localhost:9001").atLeastOnce();
+    CompactionMetadata cm3 = EasyMock.mock(CompactionMetadata.class);
+    EasyMock.expect(cm3.getOutputFile()).andReturn(newSTF(1002).getTabletFile()).atLeastOnce();
+    EasyMock.expect(cm3.getCompactorId()).andReturn("localhost:9003").atLeastOnce();
+    Map<ExternalCompactionId,CompactionMetadata> compactions =
+        Map.of(cid1, cm1, cid2, cm2, cid3, cm3);
     EasyMock.expect(lastTabletMeta.getExternalCompactions()).andReturn(compactions).atLeastOnce();
     EasyMock.expect(lastTabletMeta.getFilesMap()).andReturn(tabletFiles).atLeastOnce();
     EasyMock.expect(lastTabletMeta.getFiles()).andReturn(tabletFiles.keySet()).anyTimes();
@@ -206,9 +217,8 @@ public class MergeTabletsTest {
     EasyMock.expect(lastTabletMeta.getUnSplittable()).andReturn(unsplittableMeta).atLeastOnce();
     EasyMock.expect(lastTabletMeta.getTabletMergeability()).andReturn(mergeability).atLeastOnce();
     EasyMock.expect(lastTabletMeta.getMigration()).andReturn(migration).atLeastOnce();
-    EasyMock.expect(lastTabletMeta.getDirName()).andReturn("td3").atLeastOnce();
 
-    EasyMock.replay(lastTabletMeta, compactions);
+    EasyMock.replay(lastTabletMeta, cm1, cm2, cm3);
 
     Set<Ample.OrphanedCompaction> orphanedCompactions = new HashSet<>();
 
@@ -252,11 +262,16 @@ public class MergeTabletsTest {
 
     }, orphanedCompactions::add);
 
-    EasyMock.verify(lastTabletMeta, compactions);
+    EasyMock.verify(lastTabletMeta, cm1, cm2, cm3);
 
-    assertEquals(Set.of(new Ample.OrphanedCompaction(cid1, tableId, "td3"),
-        new Ample.OrphanedCompaction(cid2, tableId, "td3"),
-        new Ample.OrphanedCompaction(cid3, tableId, "td3")), orphanedCompactions);
+    assertEquals(Set.of(
+        new Ample.OrphanedCompaction(cid1, tableId, HostAndPort.fromString(cm1.getCompactorId()),
+            cm1.getOutputFile().getNormalizedPathStr()),
+        new Ample.OrphanedCompaction(cid2, tableId, HostAndPort.fromString(cm2.getCompactorId()),
+            cm2.getOutputFile().getNormalizedPathStr()),
+        new Ample.OrphanedCompaction(cid3, tableId, HostAndPort.fromString(cm3.getCompactorId()),
+            cm3.getOutputFile().getNormalizedPathStr())),
+        orphanedCompactions);
   }
 
   @Test
