@@ -33,8 +33,6 @@ import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -57,7 +55,6 @@ import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 import org.apache.accumulo.core.client.AccumuloSecurityException;
-import org.apache.accumulo.core.client.TableDeletedException;
 import org.apache.accumulo.core.client.admin.CompactionConfig;
 import org.apache.accumulo.core.client.admin.compaction.CompactableFile;
 import org.apache.accumulo.core.client.admin.servers.ServerId;
@@ -80,7 +77,6 @@ import org.apache.accumulo.core.fate.FateClient;
 import org.apache.accumulo.core.fate.FateId;
 import org.apache.accumulo.core.fate.FateInstanceType;
 import org.apache.accumulo.core.fate.FateKey;
-import org.apache.accumulo.core.gc.GcCandidate;
 import org.apache.accumulo.core.iteratorsImpl.system.SystemIteratorUtil;
 import org.apache.accumulo.core.logging.ConditionalLogger.ConditionalLogAction;
 import org.apache.accumulo.core.logging.TabletLogger;
@@ -89,10 +85,8 @@ import org.apache.accumulo.core.metadata.CompactableFileImpl;
 import org.apache.accumulo.core.metadata.ReferencedTabletFile;
 import org.apache.accumulo.core.metadata.schema.Ample;
 import org.apache.accumulo.core.metadata.schema.Ample.DataLevel;
-import org.apache.accumulo.core.metadata.schema.Ample.RejectionHandler;
 import org.apache.accumulo.core.metadata.schema.CompactionMetadata;
 import org.apache.accumulo.core.metadata.schema.ExternalCompactionId;
-import org.apache.accumulo.core.metadata.schema.TabletMetadata;
 import org.apache.accumulo.core.metrics.MetricsProducer;
 import org.apache.accumulo.core.securityImpl.thrift.TCredentials;
 import org.apache.accumulo.core.spi.compaction.CompactionJob;
@@ -130,7 +124,6 @@ import com.github.benmanes.caffeine.cache.LoadingCache;
 import com.github.benmanes.caffeine.cache.Weigher;
 import com.google.common.base.Preconditions;
 import com.google.common.base.Suppliers;
-import com.google.common.collect.Sets;
 import com.google.common.net.HostAndPort;
 
 import io.micrometer.core.instrument.MeterRegistry;
@@ -766,8 +759,6 @@ public class CompactionCoordinator
       // files after that point in time which this check ensure.
       LOG.debug("Not committing compaction {} for {} because of table state {}", ecid, extent,
           tableState);
-      // cleanup metadata table and files related to the compaction
-      compactionsFailed(ctx, Map.of(ecid, extent));
       return;
     }
 
@@ -802,7 +793,6 @@ public class CompactionCoordinator
     if (failureState == TCompactionState.FAILED) {
       captureFailure(ResourceGroupId.of(groupName), compactorAddress, fromThriftExtent);
     }
-    compactionsFailed(ctx, Map.of(ecid, KeyExtent.fromThrift(extent)));
   }
 
   private void captureFailure(ResourceGroupId group, String compactorAddress, KeyExtent extent) {
@@ -855,93 +845,6 @@ public class CompactionCoordinator
     failingQueues.compute(groupId, FailureCounts::incrementSuccess);
     failingCompactors.compute(compactorAddress, FailureCounts::incrementSuccess);
     failingTables.compute(extent.tableId(), FailureCounts::incrementSuccess);
-  }
-
-  static void compactionsFailed(ServerContext ctx,
-      Map<ExternalCompactionId,KeyExtent> compactions) {
-    // Need to process each level by itself because the conditional tablet mutator does not support
-    // mutating multiple data levels at the same time. Also the conditional tablet mutator does not
-    // support submitting multiple mutations for a single tablet, so need to group by extent.
-
-    Map<DataLevel,Map<KeyExtent,Set<ExternalCompactionId>>> groupedCompactions =
-        new EnumMap<>(DataLevel.class);
-
-    compactions.forEach((ecid, extent) -> {
-      groupedCompactions.computeIfAbsent(DataLevel.of(extent.tableId()), dl -> new HashMap<>())
-          .computeIfAbsent(extent, e -> new HashSet<>()).add(ecid);
-    });
-
-    groupedCompactions
-        .forEach((dataLevel, levelCompactions) -> compactionFailedForLevel(ctx, levelCompactions));
-  }
-
-  static void compactionFailedForLevel(ServerContext ctx,
-      Map<KeyExtent,Set<ExternalCompactionId>> compactions) {
-
-    // Insert GC candidates to clean up files for failed compactions. CompactionFailed is called
-    // from the Compactor when either a compaction fails or is cancelled and it's called from the
-    // DeadCompactionDetector. The DeadCompactionDetector can call this for compactions that are
-    // either dead or completed, it may see completed compactions as dead because of a race
-    // condition. For completed compactions, this should be a noop because completed compaction will
-    // not exist in tablet metadata. Must insert GC candidates before removing the compaction entry
-    // from metadata table. This ensures that in the event of process death that the dead compaction
-    // will be detected in the future and GC candidates will be inserted then.
-    try (var tablets = ctx.getAmple().readTablets()
-        .forTablets(compactions.keySet(), Optional.empty()).fetch(ECOMP).build()) {
-
-      Map<DataLevel,List<GcCandidate>> gcCandidates = new HashMap<>();
-      for (TabletMetadata tm : tablets) {
-        var extent = tm.getExtent();
-        // the intersection is compactions that are failed and still exist in metadata
-        Sets.intersection(compactions.get(extent), tm.getExternalCompactions().keySet())
-            .forEach(ecid -> {
-              var file =
-                  tm.getExternalCompactions().get(ecid).getOutputFile().getNormalizedPathStr();
-              gcCandidates.computeIfAbsent(DataLevel.of(tm.getTableId()), tid -> new ArrayList<>())
-                  .add(GcCandidate.forTabletFile(file));
-            });
-      }
-
-      // write GC candidates to metadata table
-      gcCandidates.forEach(ctx.getAmple()::putGcFileAndDirCandidates);
-    }
-
-    try (var tabletsMutator = ctx.getAmple().conditionallyMutateTablets()) {
-      compactions.forEach((extent, ecids) -> {
-        try {
-          ctx.requireNotDeleted(extent.tableId());
-          var mutator = tabletsMutator.mutateTablet(extent).requireAbsentOperation();
-          ecids.forEach(mutator::requireCompaction);
-          ecids.forEach(mutator::deleteExternalCompaction);
-          mutator.submit(new RejectionHandler() {
-            @Override
-            public boolean callWhenTabletDoesNotExists() {
-              return true;
-            }
-
-            @Override
-            public boolean test(TabletMetadata tabletMetadata) {
-              return tabletMetadata == null
-                  || Collections.disjoint(tabletMetadata.getExternalCompactions().keySet(), ecids);
-            }
-
-          });
-        } catch (TableDeletedException e) {
-          LOG.warn("Table {} was deleted, unable to update metadata for compaction failure.",
-              extent.tableId());
-        }
-      });
-
-      tabletsMutator.process().forEach((extent, result) -> {
-        if (result.getStatus() != Ample.ConditionalResult.Status.ACCEPTED) {
-          // this should try again later when the dead compaction detector runs, lets log it in case
-          // its a persistent problem
-          if (LOG.isDebugEnabled()) {
-            LOG.debug("Unable to remove failed compaction {} {}", extent, compactions.get(extent));
-          }
-        }
-      });
-    }
   }
 
   /* Method exists to be called from test */
