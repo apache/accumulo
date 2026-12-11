@@ -500,7 +500,7 @@ public class BulkImport implements ImportDestinationArguments, ImportMappingOpti
       executor = this.executor;
     } else if (numThreads > 0) {
       executor = service = context.threadPools().getPoolBuilder(BULK_IMPORT_CLIENT_LOAD_POOL)
-          .numCoreThreads(numThreads).enableThreadPoolMetrics().build();
+          .numCoreThreads(numThreads).build();
     } else {
       String threads = context.getConfiguration().get(BULK_LOAD_THREADS.getKey());
       if (threads == null || threads.isBlank()) {
@@ -508,8 +508,7 @@ public class BulkImport implements ImportDestinationArguments, ImportMappingOpti
       }
       executor =
           service = context.threadPools().getPoolBuilder(BULK_IMPORT_CLIENT_BULK_THREADS_POOL)
-              .numCoreThreads(ConfigurationTypeHelper.getNumThreads(threads))
-              .enableThreadPoolMetrics().build();
+              .numCoreThreads(ConfigurationTypeHelper.getNumThreads(threads)).build();
     }
 
     try {
