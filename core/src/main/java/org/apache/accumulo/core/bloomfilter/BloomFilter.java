@@ -35,6 +35,7 @@ import java.io.DataInput;
 import java.io.DataInputStream;
 import java.io.DataOutput;
 import java.io.IOException;
+import java.io.ObjectInputFilter;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.util.BitSet;
@@ -71,6 +72,24 @@ public class BloomFilter extends Filter {
   private static final Logger log = LoggerFactory.getLogger(BloomFilter.class);
   private static final byte[] bitvalues = {(byte) 0x01, (byte) 0x02, (byte) 0x04, (byte) 0x08,
       (byte) 0x10, (byte) 0x20, (byte) 0x40, (byte) 0x80};
+
+  /**
+   * Only the filter's own bits may be read back: a {@link BitSet} and the primitive arrays it
+   * holds. Every other class is refused, so a crafted RFile cannot make a server instantiate a
+   * class of the attacker's choosing while it reads a bloom filter.
+   */
+  private static final ObjectInputFilter BITSET_ONLY_FILTER = info -> {
+    Class<?> serialClass = info.serialClass();
+    if (serialClass == null) {
+      // Depth, array length and reference checks carry no class of their own.
+      return ObjectInputFilter.Status.UNDECIDED;
+    }
+    if (serialClass == BitSet.class || serialClass.isPrimitive()
+        || (serialClass.isArray() && serialClass.getComponentType().isPrimitive())) {
+      return ObjectInputFilter.Status.ALLOWED;
+    }
+    return ObjectInputFilter.Status.REJECTED;
+  };
 
   /** The bit vector. */
   BitSet bits;
@@ -188,7 +207,8 @@ public class BloomFilter extends Filter {
 
   @SuppressFBWarnings(value = {"OS_OPEN_STREAM", "OBJECT_DESERIALIZATION"},
       justification = "Caller is responsible for closing input stream supplied as a parameter; "
-          + "BitSet deserialization is unsafe, but can't update it until RFile version change")
+          + "BitSet deserialization is restricted by BITSET_ONLY_FILTER, but the serialized "
+          + "format itself can only change with the RFile version")
   @Override
   public void readFields(final DataInput in) throws IOException {
 
@@ -204,6 +224,7 @@ public class BloomFilter extends Filter {
 
     if (super.getSerialVersion() == super.getVersion()) {
       ObjectInputStream ois = new ObjectInputStream((DataInputStream) in);
+      ois.setObjectInputFilter(BITSET_ONLY_FILTER);
       try {
         bits = (BitSet) ois.readObject();
       } catch (ClassNotFoundException e) {
