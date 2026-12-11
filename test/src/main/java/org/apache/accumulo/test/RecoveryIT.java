@@ -18,8 +18,11 @@
  */
 package org.apache.accumulo.test;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.apache.accumulo.test.harness.AccumuloITBase.MINI_CLUSTER_ONLY;
+import static org.apache.accumulo.test.harness.AccumuloITBase.SUNNY_DAY;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import java.time.Duration;
@@ -49,6 +52,7 @@ import org.apache.accumulo.miniclusterImpl.MiniAccumuloClusterControl;
 import org.apache.accumulo.miniclusterImpl.MiniAccumuloClusterImpl;
 import org.apache.accumulo.miniclusterImpl.MiniAccumuloConfigImpl;
 import org.apache.accumulo.server.ServerContext;
+import org.apache.accumulo.server.log.LogSortInformation;
 import org.apache.accumulo.server.log.SortedLogState;
 import org.apache.accumulo.server.manager.recovery.RecoveryPath;
 import org.apache.accumulo.test.functional.ReadWriteIT;
@@ -61,6 +65,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+@Tag(SUNNY_DAY)
 @Tag(MINI_CLUSTER_ONLY)
 public class RecoveryIT extends AccumuloClusterHarness {
 
@@ -168,6 +173,9 @@ public class RecoveryIT extends AccumuloClusterHarness {
       if (!serverForSorting.equals("TSERVER")) {
         Wait.waitFor(() -> countWaLogEntries(c, tid) > 0, 60_000);
       }
+      if (serverForSorting.equals("SSERVER")) {
+        verifyDeletedSortIsRequeued(c, tid);
+      }
 
       // Start the process that will do the log sorting
       switch (serverForSorting) {
@@ -212,9 +220,38 @@ public class RecoveryIT extends AccumuloClusterHarness {
   private long countWaLogEntries(AccumuloClient c, TableId tableId) throws Exception {
     try (TabletsMetadata tabletsMetadata = ((ClientContext) c).getAmple().readTablets()
         .forTable(tableId).fetch(TabletMetadata.ColumnType.LOGS).build()) {
-      return tabletsMetadata.stream().filter(tabletMetadata -> tabletMetadata.getLogs() != null)
+      return tabletsMetadata.stream().filter(tabletMetadata -> !tabletMetadata.getLogs().isEmpty())
           .count();
     }
+  }
+
+  private void verifyDeletedSortIsRequeued(AccumuloClient c, TableId tableId) throws Exception {
+    LogEntry wal = null;
+    try (var tablets = ((ClientContext) c).getAmple().readTablets().forTable(tableId)
+        .fetch(TabletMetadata.ColumnType.LOGS).build()) {
+      for (var tablet : tablets) {
+        if (!tablet.getLogs().isEmpty()) {
+          wal = tablet.getLogs().iterator().next();
+          break;
+        }
+      }
+    }
+    assertNotNull(wal, "Expected a WAL reference for the tablet");
+
+    var context = getServerContext();
+    var zoo = context.getZooSession().asReaderWriter();
+    String path = Constants.ZRECOVERY + "/" + wal.getUniqueID();
+    Wait.waitFor(() -> zoo.getStatus(path) != null, 60_000);
+    long originalZxid = zoo.getStatus(path).getCzxid();
+    zoo.delete(path);
+    Wait.waitFor(() -> {
+      var stat = zoo.getStatus(path);
+      return stat != null && stat.getCzxid() != originalZxid;
+    }, 60_000);
+
+    var work = LogSortInformation.deserialize(new String(zoo.getData(path), UTF_8));
+    assertEquals(new LogSortInformation(wal.getUniqueID(), wal.getProviderId(), wal.getReference(),
+        RecoveryPath.getRecoveryPath(wal, context.getRecoveryDirs()).toString()), work);
   }
 
   private boolean logSortingCompleted(AccumuloClient c, TableId tableId) throws Exception {
@@ -224,7 +261,7 @@ public class RecoveryIT extends AccumuloClusterHarness {
       for (TabletMetadata tm : tabletsMetadata) {
         for (LogEntry walog : tm.getLogs()) {
           String sortId = walog.getUniqueID().toString();
-          String dest = RecoveryPath.getRecoveryPath(walog.getPath()).toString();
+          String dest = RecoveryPath.getRecoveryPath(walog, ctx.getRecoveryDirs()).toString();
 
           if (ctx.getZooCache().get(Constants.ZRECOVERY + "/" + sortId) != null
               || !ctx.getVolumeManager().exists(SortedLogState.getFinishedMarkerPath(dest))) {

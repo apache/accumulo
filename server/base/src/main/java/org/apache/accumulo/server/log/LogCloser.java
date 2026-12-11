@@ -16,9 +16,10 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-package org.apache.accumulo.server.manager.recovery;
+package org.apache.accumulo.server.log;
 
 import java.io.IOException;
+import java.time.Duration;
 
 import org.apache.accumulo.core.conf.AccumuloConfiguration;
 import org.apache.accumulo.server.fs.VolumeManager;
@@ -27,7 +28,10 @@ import org.apache.hadoop.fs.Path;
 
 /**
  * Object that is used by the RecoveryManager to properly close WALogs that were being written to
- * and were not properly closed (TabletServer died, for example).
+ * and were not properly closed (TabletServer died, for example). Configured implementations must
+ * have a public no-argument constructor and support concurrent calls for different WALs. A DFS WAL
+ * provider reuses its closer, and recovery attempts may be repeated after retries or Manager
+ * failover.
  */
 public interface LogCloser {
 
@@ -41,6 +45,6 @@ public interface LogCloser {
    * @return amount of time to wait before retrying, 0 if succeeded
    * @throws IOException exception closing walog
    */
-  long close(AccumuloConfiguration conf, Configuration hadoopConf, VolumeManager fs, Path path)
+  Duration close(AccumuloConfiguration conf, Configuration hadoopConf, VolumeManager fs, Path path)
       throws IOException;
 }

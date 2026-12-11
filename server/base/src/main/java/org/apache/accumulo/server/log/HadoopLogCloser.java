@@ -16,10 +16,11 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-package org.apache.accumulo.server.manager.recovery;
+package org.apache.accumulo.server.log;
 
 import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.time.Duration;
 
 import org.apache.accumulo.core.conf.AccumuloConfiguration;
 import org.apache.accumulo.core.conf.Property;
@@ -40,7 +41,7 @@ public class HadoopLogCloser implements LogCloser {
   private static final Logger log = LoggerFactory.getLogger(HadoopLogCloser.class);
 
   @Override
-  public long close(AccumuloConfiguration conf, Configuration hadoopConf, VolumeManager fs,
+  public Duration close(AccumuloConfiguration conf, Configuration hadoopConf, VolumeManager fs,
       Path source) throws IOException {
 
     FileSystem ns = fs.getFileSystemByPath(source);
@@ -59,7 +60,8 @@ public class HadoopLogCloser implements LogCloser {
         LeaseRecoverable lr = (LeaseRecoverable) ns;
         if (!lr.recoverLease(source)) {
           log.info("Waiting for file to be closed {}", source);
-          return conf.getTimeInMillis(Property.MANAGER_LEASE_RECOVERY_WAITING_PERIOD);
+          return Duration
+              .ofMillis(conf.getTimeInMillis(Property.MANAGER_LEASE_RECOVERY_WAITING_PERIOD));
         }
         log.info("Recovered lease on {}", source);
       } catch (FileNotFoundException ex) {
@@ -75,7 +77,7 @@ public class HadoopLogCloser implements LogCloser {
       throw new IllegalStateException(
           "Don't know how to recover a lease for " + ns.getClass().getName());
     }
-    return 0;
+    return Duration.ZERO;
   }
 
 }

@@ -18,141 +18,115 @@
  */
 package org.apache.accumulo.core.tabletserver.log;
 
+import static org.apache.accumulo.core.util.LazySingletons.GSON;
+
 import java.util.Map.Entry;
 import java.util.Objects;
 import java.util.UUID;
 
-import org.apache.accumulo.core.Constants;
 import org.apache.accumulo.core.data.Key;
 import org.apache.accumulo.core.data.Mutation;
 import org.apache.accumulo.core.data.Value;
 import org.apache.accumulo.core.metadata.schema.MetadataSchema.TabletsSection.LogColumnFamily;
-import org.apache.hadoop.fs.Path;
+import org.apache.accumulo.core.spi.wal.WalProvider;
 import org.apache.hadoop.io.Text;
 import org.checkerframework.checker.nullness.qual.NonNull;
+import org.checkerframework.checker.nullness.qual.Nullable;
 
-import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Preconditions;
-import com.google.common.net.HostAndPort;
+import com.google.gson.JsonParseException;
 
 public final class LogEntry {
 
-  private static final String LOG_PATH =
-      "%s" + Path.SEPARATOR + Constants.WAL_DIR + Path.SEPARATOR + "%s" + Path.SEPARATOR + "%s";
+  private record Metadata(String providerId, String uuid, String reference) {
+  }
 
-  private final Path path;
-  private final HostAndPort tserver;
+  private final String reference;
+  private final String providerId;
   private final UUID uniqueId;
-  private final Text columnQualifier;
+  private final @Nullable Text columnQualifier;
 
-  private LogEntry(Path path, HostAndPort tserver, UUID uniqueId, Text columnQualifier) {
-    this.path = path;
-    this.tserver = tserver;
+  private LogEntry(String reference, String providerId, UUID uniqueId,
+      @Nullable Text columnQualifier) {
+    this.reference = reference;
+    this.providerId = providerId;
     this.uniqueId = uniqueId;
     this.columnQualifier = columnQualifier;
   }
 
-  public static LogEntry withSwitchedVolume(LogEntry entry, Path newPath) {
-    return new LogEntry(newPath, entry.getTServer(), entry.getUniqueID(),
-        entry.getColumnQualifier());
+  /** Creates a log entry for an opaque provider-owned reference and its separate WAL UUID. */
+  public static LogEntry fromReference(String providerId, String reference, UUID uniqueId) {
+    validateReference(providerId, reference);
+    return new LogEntry(reference, providerId,
+        Objects.requireNonNull(uniqueId, "WAL UUID must not be null"), null);
   }
 
-  public static LogEntry forServer(String volume, HostAndPort address) {
-    UUID filename = UUID.randomUUID();
-    String addressForFilename = address.toString().replace(':', '+');
-    String filePath = LOG_PATH.formatted(volume, addressForFilename, filename);
-    return new LogEntry(validatePath(new Path(filePath)), address, filename, null);
-  }
-
-  /**
-   * Creates a new LogEntry object after validating the expected format of the path. The path must
-   * be an absolute filesystem URI and contain a tserver (host+port) followed by a UUID as the file
-   * name as the last two components.<br>
-   * For example, file:///some/dir/path/localhost+1234/927ba659-d109-4bce-b0a5-bcbbcb9942a2 is a
-   * valid path.
-   *
-   * @param path path to validate
-   * @return an object representation of this log entry
-   * @throws IllegalArgumentException if the path is invalid
-   */
-  public static LogEntry fromPath(String path) {
-    return validatedLogEntry(path, null);
-  }
-
-  private static LogEntry validatedLogEntry(String path, Text columnQualifier) {
-    String[] parts = path.split("/");
-
-    if (parts.length < 2) {
-      throw new IllegalArgumentException(
-          "Invalid path format. The path should end with tserver/UUID.");
-    }
-
-    String tserverPart = parts[parts.length - 2];
-    String uuidPart = parts[parts.length - 1];
-
-    String badTServerMsg =
-        "Invalid tserver in path. Expected: host+port. Found '" + tserverPart + "'";
-    if (tserverPart.contains(":") || !tserverPart.contains("+")) {
-      throw new IllegalArgumentException(badTServerMsg);
-    }
-    HostAndPort tserver;
-    try {
-      tserver = HostAndPort.fromString(tserverPart.replace("+", ":"));
-    } catch (IllegalArgumentException e) {
-      throw new IllegalArgumentException(badTServerMsg);
-    }
-
-    String badUuidMsg = "Expected valid UUID. Found '" + uuidPart + "'";
-    UUID uuid;
-    try {
-      uuid = UUID.fromString(uuidPart);
-    } catch (IllegalArgumentException e) {
-      throw new IllegalArgumentException(badUuidMsg);
-    }
-    if (!uuid.toString().equals(uuidPart)) {
-      throw new IllegalArgumentException(badUuidMsg);
-    }
-
-    Path logPath = validatePath(new Path(path));
-    return new LogEntry(logPath, tserver, uuid, columnQualifier);
-  }
-
-  private static Path validatePath(Path path) {
-    if (path.toUri().getScheme() == null || !path.isAbsolute()) {
-      throw new IllegalArgumentException(
-          "Invalid path format. The path must be an absolute URI: " + path);
-    }
-    return path;
+  /** Validates provider identity and reference without constructing a log entry. */
+  public static void validateReference(String providerId, String reference) {
+    Preconditions.checkArgument(
+        providerId != null && WalProvider.PROVIDER_ID_PATTERN.matcher(providerId).matches(),
+        "Invalid WAL provider ID: %s", providerId);
+    Preconditions.checkArgument(reference != null && !reference.isBlank(),
+        "WAL reference must not be blank");
   }
 
   /**
    * Construct a new LogEntry object after deserializing it from a metadata entry.
    *
    * @param entry the metadata entry
-   * @return a new LogEntry object constructed from the path stored in the column qualifier
-   * @throws IllegalArgumentException if the path stored in the metadata entry is invalid or if the
-   *         serialized format of the entry is unrecognized
+   * @return a new LogEntry object constructed from the JSON stored in the column qualifier
+   * @throws IllegalArgumentException if the WAL reference or serialized format is invalid
    */
   public static LogEntry fromMetaWalEntry(Entry<Key,Value> entry) {
-    Text fam = entry.getKey().getColumnFamily();
-    Preconditions.checkArgument(LogColumnFamily.NAME.equals(fam),
-        "The provided metadata entry's column family is %s instead of %s", fam,
-        LogColumnFamily.NAME);
-    Text qualifier = entry.getKey().getColumnQualifier();
-    String[] parts = qualifier.toString().split("/", 2);
-    Preconditions.checkArgument(parts.length == 2, "Malformed write-ahead log %s", qualifier);
-    return validatedLogEntry(parts[1], qualifier);
+    Key key = entry.getKey();
+    validateFamily(key);
+    Text qualifier = key.getColumnQualifier();
+    Metadata metadata = parseMetadata(qualifier.toString());
+    return new LogEntry(metadata.reference(), metadata.providerId(), validateUuid(metadata),
+        qualifier);
   }
 
-  @NonNull
-  @VisibleForTesting
-  public HostAndPort getTServer() {
-    return tserver;
+  /** Reads and validates WAL metadata without retaining a log entry or its qualifier. */
+  public static String getProviderIdFromMetadata(Key key) {
+    validateFamily(key);
+    Metadata metadata = parseMetadata(key.getColumnQualifierData().toString());
+    validateUuid(metadata);
+    return metadata.providerId();
   }
 
-  @NonNull
-  public Path getPath() {
-    return path;
+  private static void validateFamily(Key key) {
+    if (key.compareColumnFamily(LogColumnFamily.NAME) != 0) {
+      throw new IllegalArgumentException("The provided metadata entry's column family is "
+          + key.getColumnFamily() + " instead of " + LogColumnFamily.NAME);
+    }
+  }
+
+  private static Metadata parseMetadata(String qualifier) {
+    try {
+      Metadata metadata = GSON.get().fromJson(qualifier, Metadata.class);
+      Preconditions.checkArgument(metadata != null && metadata.uuid() != null,
+          "Missing WAL UUID in metadata qualifier");
+      validateReference(metadata.providerId(), metadata.reference());
+      return metadata;
+    } catch (JsonParseException e) {
+      throw new IllegalArgumentException("Malformed WAL metadata qualifier", e);
+    }
+  }
+
+  private static UUID validateUuid(Metadata metadata) {
+    UUID uuid = UUID.fromString(metadata.uuid());
+    Preconditions.checkArgument(uuid.toString().equals(metadata.uuid()),
+        "Malformed WAL UUID in metadata: %s", metadata.uuid());
+    return uuid;
+  }
+
+  /** Returns the raw provider-owned WAL reference. */
+  public String getReference() {
+    return reference;
+  }
+
+  public String getProviderId() {
+    return providerId;
   }
 
   @NonNull
@@ -162,7 +136,11 @@ public final class LogEntry {
 
   @Override
   public String toString() {
-    return path.toString();
+    StringBuilder buf = new StringBuilder();
+    buf.append("providerId").append(getProviderId());
+    buf.append("reference").append(getReference());
+    buf.append("uniqueId").append(getUniqueID());
+    return buf.toString();
   }
 
   @Override
@@ -171,25 +149,25 @@ public final class LogEntry {
       return true;
     }
     if (other instanceof LogEntry) {
-      return path.equals(((LogEntry) other).path);
+      LogEntry that = (LogEntry) other;
+      return reference.equals(that.reference) && providerId.equals(that.providerId)
+          && uniqueId.equals(that.uniqueId);
     }
     return false;
   }
 
   @Override
   public int hashCode() {
-    return Objects.hash(path);
+    return Objects.hash(providerId, reference, uniqueId);
   }
 
   /**
    * Get the Text that should be used as the column qualifier to store this as a metadata entry.
    */
   public Text getColumnQualifier() {
-    return columnQualifier == null ? newCQ() : new Text(columnQualifier);
-  }
-
-  private Text newCQ() {
-    return new Text("-/" + getPath());
+    return columnQualifier == null
+        ? new Text(GSON.get().toJson(new Metadata(providerId, uniqueId.toString(), reference)))
+        : new Text(columnQualifier);
   }
 
   /**
@@ -207,7 +185,7 @@ public final class LogEntry {
    * @param mutation the mutation to update
    */
   public void addToMutation(Mutation mutation) {
-    mutation.put(LogColumnFamily.NAME, newCQ(), new Value());
+    mutation.put(LogColumnFamily.NAME, getColumnQualifier(), new Value());
   }
 
 }

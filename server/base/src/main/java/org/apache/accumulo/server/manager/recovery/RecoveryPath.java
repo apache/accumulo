@@ -18,41 +18,74 @@
  */
 package org.apache.accumulo.server.manager.recovery;
 
-import org.apache.accumulo.server.fs.VolumeManager.FileType;
+import static java.nio.charset.StandardCharsets.UTF_8;
+
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.UUID;
+
+import org.apache.accumulo.core.tabletserver.log.LogEntry;
 import org.apache.hadoop.fs.Path;
 
-public class RecoveryPath {
+import com.google.common.hash.Hashing;
 
-  // given a wal path, transform it to a recovery path
-  public static Path getRecoveryPath(Path walPath) {
-    if (walPath.depth() >= 3 && walPath.toUri().getScheme() != null) {
-      // its a fully qualified path
-      String uuid = walPath.getName();
-      // drop uuid
-      walPath = walPath.getParent();
+public final class RecoveryPath {
 
-      // expect and drop the server component
-      if (walPath.getName().equals(FileType.WAL.getDirectory())) {
-        throw new IllegalArgumentException("Bath path " + walPath + " (missing server component)");
-      }
-      walPath = walPath.getParent();
+  private record Directory(Path path, byte[] encoded) {
+  }
 
-      // expect and drop the wal component
-      if (!walPath.getName().equals(FileType.WAL.getDirectory())) {
-        throw new IllegalArgumentException(
-            "Bad path " + walPath + " (missing wal directory component)");
-      }
-      walPath = walPath.getParent();
+  private final Directory[] directories;
 
-      // create new path in recovery directory that is a sibling to the wal directory (same volume),
-      // without the server component
-      walPath = new Path(walPath, FileType.RECOVERY.getDirectory());
-      walPath = new Path(walPath, uuid);
-
-      return walPath;
+  public RecoveryPath(Collection<String> recoveryDirectories) {
+    var normalized = new LinkedHashMap<String,Directory>();
+    for (String directory : recoveryDirectories) {
+      Path path = new Path(directory);
+      String name = path.toString();
+      normalized.computeIfAbsent(name, key -> new Directory(path, key.getBytes(UTF_8)));
     }
+    if (normalized.isEmpty()) {
+      throw new IllegalArgumentException("No recovery directories are configured");
+    }
+    directories = normalized.values().toArray(Directory[]::new);
+  }
 
-    throw new IllegalArgumentException("Bad path " + walPath);
+  /** Derive the recovery path using the WAL UUID and configured recovery directories. */
+  public static Path getRecoveryPath(LogEntry logEntry, Collection<String> recoveryDirectories) {
+    return getRecoveryPath(logEntry.getUniqueID(), recoveryDirectories);
+  }
+
+  public static Path getRecoveryPath(UUID walId, Collection<String> recoveryDirectories) {
+    return new RecoveryPath(recoveryDirectories).getRecoveryPath(walId);
+  }
+
+  public Path getRecoveryPath(UUID walId) {
+    String id = walId.toString();
+    return new Path(chooseRecoveryVolume(id), id);
+  }
+
+  private Path chooseRecoveryVolume(String id) {
+    if (directories.length == 1) {
+      return directories[0].path();
+    }
+    byte[] idBytes = id.getBytes(UTF_8);
+    Directory selectedDirectory = null;
+    long selectedScore = 0;
+    for (Directory directory : directories) {
+      long score = Hashing.murmur3_128().newHasher(idBytes.length + 1 + directory.encoded().length)
+          .putBytes(idBytes).putByte((byte) 0).putBytes(directory.encoded()).hash().asLong();
+      if (selectedDirectory == null || Long.compareUnsigned(score, selectedScore) > 0
+          || (score == selectedScore && directory.path().compareTo(selectedDirectory.path()) < 0)) {
+        selectedDirectory = directory;
+        selectedScore = score;
+      }
+    }
+    if (selectedDirectory != null) {
+      return selectedDirectory.path();
+    } else {
+      throw new IllegalStateException("Unable to determine recovery volume for " + id
+          + " from directories: " + Arrays.toString(directories));
+    }
   }
 
 }

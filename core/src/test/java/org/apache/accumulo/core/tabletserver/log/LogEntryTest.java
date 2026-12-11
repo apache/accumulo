@@ -20,27 +20,27 @@ package org.apache.accumulo.core.tabletserver.log;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.AbstractMap.SimpleImmutableEntry;
+import java.util.Set;
 import java.util.UUID;
-import java.util.stream.Stream;
 
 import org.apache.accumulo.core.data.Key;
+import org.apache.accumulo.core.data.Mutation;
 import org.apache.accumulo.core.data.Value;
 import org.apache.accumulo.core.metadata.schema.MetadataSchema.TabletsSection.LogColumnFamily;
 import org.apache.hadoop.io.Text;
 import org.junit.jupiter.api.Test;
 
-import com.google.common.net.HostAndPort;
+import com.google.gson.JsonParser;
 
 public class LogEntryTest {
 
-  private final String validHost = "localhost+9997";
-  private final UUID validUUID = UUID.randomUUID();
-  private final String validPath = "viewfs:/a/accumulo/wal/" + validHost + "/" + validUUID;
+  private static final String PROVIDER_ID = "example";
+  private static final String REFERENCE = "memwal:log?key=a/b,c|d";
+  private final UUID walId = UUID.randomUUID();
 
   @Test
   public void testColumnFamily() {
@@ -48,113 +48,76 @@ public class LogEntryTest {
   }
 
   @Test
-  public void testFromPath() {
-    var logEntry = LogEntry.fromPath(validPath);
-    verifyLogEntry(logEntry, new Text("-/" + validPath));
+  public void testOpaqueReferenceRoundTrip() {
+    var logEntry = LogEntry.fromReference(PROVIDER_ID, REFERENCE, walId);
+    String qualifier = logEntry.getColumnQualifier().toString();
+    var json = JsonParser.parseString(qualifier).getAsJsonObject();
+    assertEquals(Set.of("providerId", "uuid", "reference"), json.keySet());
+    var restored = readQualifier(qualifier);
+    assertEquals(PROVIDER_ID, restored.getProviderId());
+    assertEquals(REFERENCE, restored.getReference());
+    assertEquals(walId, restored.getUniqueID());
+    assertEquals(logEntry, restored);
+    assertEquals(logEntry.hashCode(), restored.hashCode());
   }
 
   @Test
-  public void testFromMetadata() {
-    var columnQualifier = "prefix/" + validPath;
-    var logEntry = LogEntry.fromMetaWalEntry(
-        new SimpleImmutableEntry<>(new Key("1<", LogColumnFamily.STR_NAME, columnQualifier), null));
-    verifyLogEntry(logEntry, new Text(columnQualifier));
+  public void testFromMetadataPreservesQualifierForDeletes() {
+    // Use formatted JSON so reserializing the entry would change the stored qualifier.
+    String qualifier = """
+        {"providerId": "%s", "uuid": "%s", "reference": "%s"}
+        """.formatted(PROVIDER_ID, walId, REFERENCE);
+    var logEntry = readQualifier(qualifier);
+    assertEquals(LogEntry.fromReference(PROVIDER_ID, REFERENCE, walId), logEntry);
+    assertEquals(new Text(qualifier), logEntry.getColumnQualifier());
+    var mutation = new Mutation("1<");
+    logEntry.deleteFromMutation(mutation);
+    logEntry.addToMutation(mutation);
+    var delete = mutation.getUpdates().get(0);
+    assertTrue(delete.isDeleted());
+    assertEquals(new Text(qualifier), new Text(delete.getColumnQualifier()));
+    var update = mutation.getUpdates().get(1);
+    assertEquals(0, update.getValue().length);
+    assertEquals(new Text(qualifier), new Text(update.getColumnQualifier()));
   }
 
   @Test
-  public void testForServer() {
-    var logEntry = LogEntry.forServer("viewfs:/a/accumulo",
-        HostAndPort.fromString(validHost.replace('+', ':')));
-    assertTrue(logEntry.getPath().toUri().getScheme() != null);
-
-    var roundTripped = LogEntry.fromMetaWalEntry(new SimpleImmutableEntry<>(
-        new Key("1<", LogColumnFamily.STR_NAME, logEntry.getColumnQualifier().toString()), null));
-    assertEquals(logEntry, roundTripped);
-    assertEquals(logEntry.getPath(), roundTripped.getPath());
-    assertEquals(logEntry.getUniqueID(), roundTripped.getUniqueID());
-    assertEquals(logEntry.getTServer(), roundTripped.getTServer());
-    assertEquals(HostAndPort.fromString(validHost.replace('+', ':')), logEntry.getTServer());
-    assertEquals("viewfs:/a/accumulo/wal/" + validHost + "/" + roundTripped.getUniqueID(),
-        logEntry.getPath().toString());
-  }
-
-  @Test
-  public void testForServerRequiresQualifiedVolume() {
+  public void testBlankReferenceRejected() {
     assertThrows(IllegalArgumentException.class,
-        () -> LogEntry.forServer("/accumulo", HostAndPort.fromString("localhost:9997")));
-  }
-
-  // helper for testing build from constructor or from metadata
-  private void verifyLogEntry(LogEntry logEntry, Text expectedColumnQualifier) {
-    assertEquals(validPath, logEntry.toString());
-    assertEquals(validPath, logEntry.getPath().toString());
-    assertEquals(HostAndPort.fromString(validHost.replace('+', ':')), logEntry.getTServer());
-    assertEquals(expectedColumnQualifier, logEntry.getColumnQualifier());
-    assertEquals(validUUID, logEntry.getUniqueID());
+        () -> LogEntry.fromReference(PROVIDER_ID, " ", walId));
   }
 
   @Test
-  public void testEquals() {
-    LogEntry one = LogEntry.fromPath(validPath);
-    LogEntry two = LogEntry.fromPath(validPath);
-
-    assertNotSame(one, two);
-    assertEquals(one.toString(), two.toString());
-    assertEquals(one.getPath(), two.getPath());
-    assertEquals(one.getTServer(), two.getTServer());
-    assertEquals(one.getColumnQualifier(), two.getColumnQualifier());
-    assertEquals(one.getUniqueID(), two.getUniqueID());
-    assertEquals(one, two);
-
-    assertEquals(one, one);
-    assertEquals(two, two);
+  public void testLegacyMetadataQualifierRejected() {
+    var legacyEntry = new SimpleImmutableEntry<>(
+        new Key("1<", LogColumnFamily.STR_NAME, "-/file:/accumulo/wal/" + walId), new Value());
+    assertThrows(IllegalArgumentException.class, () -> LogEntry.fromMetaWalEntry(legacyEntry));
   }
 
   @Test
-  public void testValidPaths() {
-    var validPath1 = "file:///accumulo/wal/" + validHost + "/" + validUUID;
-    var validPath2 = "hdfs://nn1/accumulo/wal/" + validHost + "/" + validUUID;
-
-    Stream.of(validPath1, validPath2).forEach(s -> assertDoesNotThrow(() -> LogEntry.fromPath(s)));
+  public void testProviderIdAllowsDotSeparatedAlphanumericComponents() {
+    assertThrows(IllegalArgumentException.class,
+        () -> LogEntry.fromReference("provider-id", REFERENCE, walId));
+    assertThrows(IllegalArgumentException.class,
+        () -> LogEntry.fromReference("provider_id", REFERENCE, walId));
+    assertThrows(IllegalArgumentException.class,
+        () -> LogEntry.fromReference("provider..id", REFERENCE, walId));
+    assertDoesNotThrow(() -> LogEntry.fromReference("provider.id", REFERENCE, walId));
   }
 
   @Test
-  public void testRelativePathsAreInvalid() {
-    Stream.of(validHost + "/" + validUUID, "file:accumulo/wal/" + validHost + "/" + validUUID)
-        .forEach(s -> assertThrows(IllegalArgumentException.class, () -> LogEntry.fromPath(s)));
+  public void testMalformedMetadata() {
+    String qualifierWithBadUuid = """
+        {"providerId":"example","uuid":"1-1-1-1-1","reference":"opaque"}
+        """;
+    for (String qualifier : new String[] {"{", "null", "{}", qualifierWithBadUuid}) {
+      assertThrows(IllegalArgumentException.class, () -> readQualifier(qualifier));
+    }
   }
 
-  @Test
-  public void testRelativeMetadataPathIsInvalid() {
-    var qualifier = "prefix/" + validHost + "/" + validUUID;
-    var entry = new SimpleImmutableEntry<Key,Value>(
-        new Key("1<", LogColumnFamily.STR_NAME, qualifier), null);
-    assertThrows(IllegalArgumentException.class, () -> LogEntry.fromMetaWalEntry(entry));
-  }
-
-  @Test
-  public void testBadPathLength() {
-    Stream.of("foo", "", validHost).forEach(badPath -> {
-      var e = assertThrows(IllegalArgumentException.class, () -> LogEntry.fromPath(badPath));
-      assertTrue(e.getMessage().contains("The path should end with tserver/UUID."));
-    });
-  }
-
-  @Test
-  public void testInvalidHostPort() {
-    Stream.of("default:9997", "default+badPort").forEach(badHostAndPort -> {
-      var badPath = badHostAndPort + "/" + validUUID;
-      var e = assertThrows(IllegalArgumentException.class, () -> LogEntry.fromPath(badPath));
-      assertTrue(e.getMessage().contains("Expected: host+port. Found '" + badHostAndPort + "'"));
-    });
-  }
-
-  @Test
-  public void testInvalidUUID() {
-    var badUUID = "badUUID";
-    var pathWithBadUUID = validHost + "/" + badUUID;
-    var e = assertThrows(IllegalArgumentException.class, () -> LogEntry.fromPath(pathWithBadUUID));
-    assertTrue(e.getMessage().contains("Expected valid UUID. Found '" + badUUID + "'"));
+  private static LogEntry readQualifier(String qualifier) {
+    return LogEntry.fromMetaWalEntry(new SimpleImmutableEntry<>(
+        new Key("1<", LogColumnFamily.STR_NAME, qualifier), new Value()));
   }
 
 }
