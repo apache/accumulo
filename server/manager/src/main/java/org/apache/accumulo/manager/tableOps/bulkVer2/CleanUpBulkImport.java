@@ -19,7 +19,6 @@
 package org.apache.accumulo.manager.tableOps.bulkVer2;
 
 import java.io.IOException;
-import java.time.Duration;
 import java.util.Collections;
 import java.util.Map;
 import java.util.Optional;
@@ -28,6 +27,7 @@ import java.util.Set;
 import org.apache.accumulo.core.Constants;
 import org.apache.accumulo.core.data.AbstractId;
 import org.apache.accumulo.core.data.TableId;
+import org.apache.accumulo.core.dataImpl.KeyExtent;
 import org.apache.accumulo.core.fate.FateId;
 import org.apache.accumulo.core.fate.Repo;
 import org.apache.accumulo.core.fate.zookeeper.LockRange;
@@ -37,7 +37,6 @@ import org.apache.accumulo.core.metadata.schema.Ample;
 import org.apache.accumulo.core.metadata.schema.Ample.ConditionalResult.Status;
 import org.apache.accumulo.core.metadata.schema.TabletMetadata;
 import org.apache.accumulo.core.metadata.schema.TabletMetadata.ColumnType;
-import org.apache.accumulo.core.util.Retry;
 import org.apache.accumulo.manager.tableOps.FateEnv;
 import org.apache.accumulo.manager.tableOps.Utils;
 import org.apache.accumulo.server.util.bulkCommand.ListBulk.BulkState;
@@ -57,6 +56,16 @@ public class CleanUpBulkImport extends AbstractBulkFateOperation {
   }
 
   @Override
+  public long isReady(FateId fateId, FateEnv env) throws Exception {
+    Text firstSplit = bulkInfo.firstSplit == null ? null : new Text(bulkInfo.firstSplit);
+    Text lastSplit = bulkInfo.lastSplit == null ? null : new Text(bulkInfo.lastSplit);
+    log.debug("{} removing the metadata table markers for loaded files in range {} {}", fateId,
+        firstSplit, lastSplit);
+    Ample ample = env.getContext().getAmple();
+    return removeBulkLoadEntries(ample, bulkInfo.tableId, fateId, firstSplit, lastSplit);
+  }
+
+  @Override
   public Repo<FateEnv> call(FateId fateId, FateEnv env) throws Exception {
     log.debug("{} removing the bulkDir processing flag file in {}", fateId, bulkInfo.bulkDir);
     Ample ample = env.getContext().getAmple();
@@ -64,13 +73,6 @@ public class CleanUpBulkImport extends AbstractBulkFateOperation {
     ample.removeBulkLoadInProgressFlag(bulkDir);
     ample.putGcFileAndDirCandidates(bulkInfo.tableId,
         Collections.singleton(GcCandidate.forBulkDir(bulkInfo.bulkDir)));
-
-    Text firstSplit = bulkInfo.firstSplit == null ? null : new Text(bulkInfo.firstSplit);
-    Text lastSplit = bulkInfo.lastSplit == null ? null : new Text(bulkInfo.lastSplit);
-
-    log.debug("{} removing the metadata table markers for loaded files in range {} {}", fateId,
-        firstSplit, lastSplit);
-    removeBulkLoadEntries(ample, bulkInfo.tableId, fateId, firstSplit, lastSplit);
 
     Utils.unreserveHdfsDirectory(env.getContext(), bulkInfo.sourceDir, fateId);
     Utils.getReadLock(env.getContext(), bulkInfo.tableId, fateId, LockRange.infinite()).unlock();
@@ -87,58 +89,45 @@ public class CleanUpBulkImport extends AbstractBulkFateOperation {
     return null;
   }
 
-  private static void removeBulkLoadEntries(Ample ample, TableId tableId, FateId fateId,
+  private static long removeBulkLoadEntries(Ample ample, TableId tableId, FateId fateId,
       Text firstSplit, Text lastSplit) {
 
-    Retry retry = Retry.builder().infiniteRetries().retryAfter(Duration.ofMillis(100))
-        .incrementBy(Duration.ofMillis(100)).maxWait(Duration.ofSeconds(1)).backOffFactor(1.5)
-        .logInterval(Duration.ofMinutes(3)).createRetry();
+    try (
+        var tablets = ample.readTablets().forTable(tableId).overlapping(firstSplit, lastSplit)
+            .checkConsistency().fetch(ColumnType.PREV_ROW, ColumnType.LOADED).build();
+        var tabletsMutator = ample.conditionallyMutateTablets()) {
 
-    while (true) {
-      try (
-          var tablets = ample.readTablets().forTable(tableId).overlapping(firstSplit, lastSplit)
-              .checkConsistency().fetch(ColumnType.PREV_ROW, ColumnType.LOADED).build();
-          var tabletsMutator = ample.conditionallyMutateTablets()) {
-
-        for (var tablet : tablets) {
-          if (tablet.getLoaded().values().stream()
-              .anyMatch(loadedFateId -> loadedFateId.equals(fateId))) {
-            var tabletMutator =
-                tabletsMutator.mutateTablet(tablet.getExtent()).requireAbsentOperation();
-            tablet.getLoaded().entrySet().stream().filter(entry -> entry.getValue().equals(fateId))
-                .peek(entry -> BulkLogger.deletingLoadEntry(tablet.getExtent(), entry))
-                .map(Map.Entry::getKey).forEach(tabletMutator::deleteBulkFile);
-            tabletMutator.submit(tm -> false, () -> "remove bulk load entries " + fateId);
-          }
-        }
-
-        var results = tabletsMutator.process();
-
-        if (results.values().stream()
-            .anyMatch(condResult -> condResult.getStatus() != Status.ACCEPTED)) {
-
-          results.forEach((extent, condResult) -> {
-            if (condResult.getStatus() != Status.ACCEPTED) {
-              var metadata = Optional.ofNullable(condResult.readMetadata());
-              log.debug("Tablet update failed {} {} {} {} ", fateId, extent, condResult.getStatus(),
-                  metadata.map(TabletMetadata::getOperationId).map(AbstractId::toString)
-                      .orElse("tablet is gone"));
-            }
-          });
-
-          try {
-            retry.waitForNextAttempt(log,
-                String.format("%s tableId:%s conditional mutations to delete load markers failed.",
-                    fateId, tableId));
-          } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new RuntimeException(e);
-          }
-        } else {
-          break;
+      for (var tablet : tablets) {
+        if (tablet.getLoaded().values().stream()
+            .anyMatch(loadedFateId -> loadedFateId.equals(fateId))) {
+          var tabletMutator =
+              tabletsMutator.mutateTablet(tablet.getExtent()).requireAbsentOperation();
+          tablet.getLoaded().entrySet().stream().filter(entry -> entry.getValue().equals(fateId))
+              .peek(entry -> BulkLogger.deletingLoadEntry(tablet.getExtent(), entry))
+              .map(Map.Entry::getKey).forEach(tabletMutator::deleteBulkFile);
+          tabletMutator.submit(tm -> false, () -> "remove bulk load entries " + fateId);
         }
       }
+
+      var results = tabletsMutator.process();
+
+      int notAccepted = 0;
+
+      for (var result : results.entrySet()) {
+        KeyExtent extent = result.getKey();
+        Ample.ConditionalResult condResult = result.getValue();
+        if (condResult.getStatus() != Status.ACCEPTED) {
+          var metadata = Optional.ofNullable(condResult.readMetadata());
+          log.debug("Tablet update failed {} {} {} {} ", fateId, extent, condResult.getStatus(),
+              metadata.map(TabletMetadata::getOperationId).map(AbstractId::toString)
+                  .orElse("tablet is gone"));
+          notAccepted++;
+        }
+      }
+
+      return Math.min(notAccepted * 100, 30_000);
     }
+
   }
 
   @Override
