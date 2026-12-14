@@ -414,7 +414,7 @@ public class InformationFetcher implements RemovalListener<ServerId,MetricRespon
       final HostAndPort address = HostAndPort.fromParts(server.getHost(), server.getPort());
       try {
         var tec = ExternalCompactionUtil.getRunningCompaction(address, ctx);
-        if (tec != null && tec.getJob() != null && tec.getJob().getExternalCompactionId() != null) {
+        if (tec != null) {
           summary.processExternalCompaction(tec);
         }
       } catch (Exception e) {
