@@ -57,7 +57,13 @@ public class ReserveExternalDir extends AbstractBulkFateOperation {
       throws ThriftTableOperationException {
     super(BulkInfo.create(tableId, sourceDir, setTime, true));
     Preconditions.checkArgument(!SystemTables.containsTableId(tableId));
-    if (!BULK_EXTERNAL_PATTERN.matcher(new Path(sourceDir).getName()).matches()) {
+    var path = new Path(sourceDir);
+    if (!path.isAbsolute() || path.toUri().getScheme() == null) {
+      throw new ThriftTableOperationException(tableId.canonical(), null, TableOperation.IMPORT,
+          TableOperationExceptionType.OTHER,
+          "Unacceptable bulk directory path. Ensure path has a scheme and is absolute.");
+    }
+    if (!BULK_EXTERNAL_PATTERN.matcher(path.getName()).matches()) {
       throw new ThriftTableOperationException(tableId.canonical(), null, TableOperation.IMPORT,
           TableOperationExceptionType.OTHER,
           "Unacceptable bulk directory name. Ensure directory names are allocated using the Accumulo API.");

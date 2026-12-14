@@ -110,9 +110,9 @@ public class TabletManagementIterator extends WholeRowIterator {
     // which gives a chance to clean up the marker and recheck.
     var unsplittable = tm.getUnSplittable();
     if (unsplittable != null) {
-      return !unsplittable
-          .equals(UnSplittableMetadata.toUnSplittable(tm.getExtent(), splitConfig.splitThreshold,
-              splitConfig.maxEndRowSize, splitConfig.maxFilesToOpen, tm.getFiles()));
+      return !unsplittable.hashEquals(UnSplittableMetadata.toUnSplittable(tm.getExtent(),
+          splitConfig.splitThreshold, splitConfig.maxEndRowSize, splitConfig.maxFilesToOpen,
+          tm.getFiles(), unsplittable.getReason()));
     }
 
     // If unsplittable is not set at all then check if over split threshold
