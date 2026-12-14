@@ -180,7 +180,14 @@ public class DeadCompactionDetector {
     // merge and are no longer running.
     if (!orphanedCompactions.isEmpty()) {
       var runningSet = Objects.requireNonNull(compactors.running());
-      orphanedCompactions.removeIf(rc -> runningSet.contains(rc.id()));
+      // Orphaned compactions are inserted in the metadata table before the compaction is removed
+      // from tablet metadata. Want to ignore orphans that still have tablet metadata inorder to
+      // avoid inserting a gc candidate that may be removed as in use. Ignore orphans that are
+      // running or may be running in order to avoid deleting a file being written to as the delete
+      // may not be successful.
+      orphanedCompactions
+          .removeIf(rc -> runningSet.contains(rc.id()) || tabletCompactions.containsKey(rc.id())
+              || unresponsiveCounts.containsKey(rc.compactor()));
 
       Map<DataLevel,List<Ample.OrphanedCompaction>> partitioned = orphanedCompactions.stream()
           .collect(Collectors.groupingBy(oc -> DataLevel.of(oc.table())));
@@ -242,7 +249,8 @@ public class DeadCompactionDetector {
         log.info("Compaction believed to be dead, failing it: {}", tc);
       });
       CompactionCoordinator.compactionsFailed(context,
-          Maps.transformValues(tabletCompactions, tc -> tc == null ? null : tc.extent));
+          Maps.transformValues(tabletCompactions, tc -> tc == null ? null : tc.extent),
+          unresponsiveCounts.keySet());
       log.trace("Finished looking for dead compactions");
     }
   }

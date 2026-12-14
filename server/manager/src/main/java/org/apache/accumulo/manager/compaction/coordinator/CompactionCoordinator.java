@@ -767,7 +767,7 @@ public class CompactionCoordinator
       LOG.debug("Not committing compaction {} for {} because of table state {}", ecid, extent,
           tableState);
       // cleanup metadata table and files related to the compaction
-      compactionsFailed(ctx, Map.of(ecid, extent));
+      compactionsFailed(ctx, Map.of(ecid, extent), Set.of());
       return;
     }
 
@@ -802,7 +802,7 @@ public class CompactionCoordinator
     if (failureState == TCompactionState.FAILED) {
       captureFailure(ResourceGroupId.of(groupName), compactorAddress, fromThriftExtent);
     }
-    compactionsFailed(ctx, Map.of(ecid, KeyExtent.fromThrift(extent)));
+    compactionsFailed(ctx, Map.of(ecid, KeyExtent.fromThrift(extent)), Set.of());
   }
 
   private void captureFailure(ResourceGroupId group, String compactorAddress, KeyExtent extent) {
@@ -857,8 +857,8 @@ public class CompactionCoordinator
     failingTables.compute(extent.tableId(), FailureCounts::incrementSuccess);
   }
 
-  static void compactionsFailed(ServerContext ctx,
-      Map<ExternalCompactionId,KeyExtent> compactions) {
+  static void compactionsFailed(ServerContext ctx, Map<ExternalCompactionId,KeyExtent> compactions,
+      Set<HostAndPort> unresponsiveCompactors) {
     // Need to process each level by itself because the conditional tablet mutator does not support
     // mutating multiple data levels at the same time. Also the conditional tablet mutator does not
     // support submitting multiple mutations for a single tablet, so need to group by extent.
@@ -871,12 +871,13 @@ public class CompactionCoordinator
           .computeIfAbsent(extent, e -> new HashSet<>()).add(ecid);
     });
 
-    groupedCompactions
-        .forEach((dataLevel, levelCompactions) -> compactionFailedForLevel(ctx, levelCompactions));
+    groupedCompactions.forEach((dataLevel, levelCompactions) -> compactionFailedForLevel(ctx,
+        levelCompactions, unresponsiveCompactors));
   }
 
   static void compactionFailedForLevel(ServerContext ctx,
-      Map<KeyExtent,Set<ExternalCompactionId>> compactions) {
+      Map<KeyExtent,Set<ExternalCompactionId>> compactions,
+      Set<HostAndPort> unresponsiveCompactors) {
 
     // Insert GC candidates to clean up files for failed compactions. CompactionFailed is called
     // from the Compactor when either a compaction fails or is cancelled and it's called from the
@@ -890,20 +891,34 @@ public class CompactionCoordinator
         .forTablets(compactions.keySet(), Optional.empty()).fetch(ECOMP).build()) {
 
       Map<DataLevel,List<GcCandidate>> gcCandidates = new HashMap<>();
+      List<Ample.OrphanedCompaction> orphanedCompactions = new ArrayList<>();
+
       for (TabletMetadata tm : tablets) {
         var extent = tm.getExtent();
         // the intersection is compactions that are failed and still exist in metadata
         Sets.intersection(compactions.get(extent), tm.getExternalCompactions().keySet())
             .forEach(ecid -> {
-              var file =
-                  tm.getExternalCompactions().get(ecid).getOutputFile().getNormalizedPathStr();
-              gcCandidates.computeIfAbsent(DataLevel.of(tm.getTableId()), tid -> new ArrayList<>())
-                  .add(GcCandidate.forTabletFile(file));
+              var compMeta = tm.getExternalCompactions().get(ecid);
+              if (unresponsiveCompactors
+                  .contains(HostAndPort.fromString(compMeta.getCompactorId()))) {
+                // When a compactor is unresponsive add an orphaned compaction entry because this
+                // will delay inserting the GC candidate until the compactor is responsive. This
+                // avoids the GC attempting to delete a file a compactor is working and the deletion
+                // failing or being a false positive.
+                orphanedCompactions
+                    .add(Ample.OrphanedCompaction.from(ecid, tm.getTableId(), compMeta));
+              } else {
+                var file = compMeta.getOutputFile().getNormalizedPathStr();
+                gcCandidates
+                    .computeIfAbsent(DataLevel.of(tm.getTableId()), tid -> new ArrayList<>())
+                    .add(GcCandidate.forTabletFile(file));
+              }
             });
       }
 
       // write GC candidates to metadata table
       gcCandidates.forEach(ctx.getAmple()::putGcFileAndDirCandidates);
+      ctx.getAmple().orphanedCompactions().add(orphanedCompactions);
     }
 
     try (var tabletsMutator = ctx.getAmple().conditionallyMutateTablets()) {
