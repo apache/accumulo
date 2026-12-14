@@ -19,7 +19,6 @@
 package org.apache.accumulo.server.log;
 
 import static org.apache.accumulo.core.metrics.Metric.WAL_CREATES;
-import static org.apache.accumulo.core.metrics.Metric.WAL_DELETES;
 import static org.apache.accumulo.core.metrics.Metric.WAL_OPENS;
 import static org.apache.accumulo.core.metrics.Metric.WAL_PREPARE_FOR_RECOVERY;
 import static org.apache.accumulo.core.metrics.Metric.WAL_SYNCS;
@@ -39,9 +38,9 @@ import org.apache.accumulo.core.conf.PropertyType;
 import org.apache.accumulo.core.metrics.MetricsProducer;
 import org.apache.accumulo.core.spi.common.ServiceEnvironment;
 import org.apache.accumulo.core.spi.wal.WalProvider;
-import org.apache.accumulo.core.spi.wal.WalProvider.Metrics;
 import org.apache.accumulo.server.ServerContext;
 import org.apache.accumulo.server.ServiceEnvironmentImpl;
+import org.apache.accumulo.server.log.WalProviderMetricWrapper.Metrics;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -60,7 +59,7 @@ public class WalProviderRegistry implements MetricsProducer {
       new ObjectMapper().enable(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
           .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
 
-  private final Map<String,WalProvider> providers = new HashMap<>();
+  private final Map<String,WalProviderMetricWrapper> providers = new HashMap<>();
   private final Map<String,WalProvider> providersByClass = new HashMap<>();
   private final WalProvider current;
 
@@ -93,7 +92,7 @@ public class WalProviderRegistry implements MetricsProducer {
           throw new IllegalArgumentException("WAL provider ID '" + DfsWalProvider.PROVIDER_ID
               + "' is reserved for legacy filesystem WALs and " + DfsWalProvider.class.getName());
         }
-        WalProvider previous = providers.putIfAbsent(id, provider);
+        WalProvider previous = providers.putIfAbsent(id, new WalProviderMetricWrapper(provider));
         if (previous != null) {
           throw new IllegalArgumentException("Duplicate WAL provider ID '" + id + "' from "
               + previous.getClass().getName() + " and " + className);
@@ -189,20 +188,17 @@ public class WalProviderRegistry implements MetricsProducer {
 
   @Override
   public void registerMetrics(MeterRegistry registry) {
-    for (Entry<String,WalProvider> e : providers.entrySet()) {
+    for (Entry<String,WalProviderMetricWrapper> e : providers.entrySet()) {
       String provider = e.getKey();
       Metrics m = e.getValue().getMetrics();
 
       ToDoubleFunction<Metrics> getCreates = metrics -> metrics.creates();
-      ToDoubleFunction<Metrics> getDeletes = metrics -> metrics.deletes();
       ToDoubleFunction<Metrics> getOpens = metrics -> metrics.opens();
       ToDoubleFunction<Metrics> getPrepares = metrics -> metrics.prepareForRecoveries();
       ToDoubleFunction<Metrics> getSyncs = metrics -> metrics.syncs();
 
       FunctionCounter.builder(WAL_CREATES.getName(), m, getCreates)
           .description(WAL_CREATES.getDescription()).tag("provider", provider).register(registry);
-      FunctionCounter.builder(WAL_DELETES.getName(), m, getDeletes)
-          .description(WAL_DELETES.getDescription()).tag("provider", provider).register(registry);
       FunctionCounter.builder(WAL_OPENS.getName(), m, getOpens)
           .description(WAL_OPENS.getDescription()).tag("provider", provider).register(registry);
       FunctionCounter.builder(WAL_PREPARE_FOR_RECOVERY.getName(), m, getPrepares)

@@ -180,8 +180,7 @@ public class SimpleGarbageCollector extends AbstractServer {
 
     MetricsInfo metricsInfo = getContext().getMetricsInfo();
 
-    metricsInfo.addMetricsProducers(this, new GcMetrics(this),
-        getContext().getWalProviderRegistry());
+    metricsInfo.addMetricsProducers(this, new GcMetrics(this));
     metricsInfo.init(MetricsInfo.serviceTags(getContext().getInstanceName(), getApplicationName(),
         getAdvertiseAddress(), getResourceGroup()));
     try {

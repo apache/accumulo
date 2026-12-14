@@ -118,51 +118,11 @@ public interface WalProvider {
     void close() throws IOException;
   }
 
-  public interface Metrics {
-
-    /**
-     * @return number of calls to {@code WalProvider#create(UUID)} for the life of this provider
-     *         instance
-     */
-    long creates();
-
-    /**
-     * @return number of calls to {@code WalProvider#delete(String)} for the life of this provider
-     *         instance
-     */
-    long deletes();
-
-    /**
-     * @return number of calls to {@code WalProvider#open(String)} for the life of this provider
-     *         instance
-     */
-    long opens();
-
-    /**
-     * @return number of calls to {@code WalProvider#prepareForRecovery(String)} for the life of
-     *         this provider instance
-     */
-    long prepareForRecoveries();
-
-    /**
-     * @return number of calls to {@code WalProvider.Writer#sync(Durability)} for the life of this
-     *         provider instance
-     */
-    long syncs();
-  }
-
   /** Regular expression for valid provider IDs. */
   String PROVIDER_ID_REGEX = "[A-Za-z0-9]++(?:\\z|\\.[A-Za-z0-9]++)";
 
   /** Precompiled pattern for valid provider IDs. */
   Pattern PROVIDER_ID_PATTERN = Pattern.compile(PROVIDER_ID_REGEX);
-
-  /**
-   * Returns a Metrics object
-   *
-   * @return WalProvider.Metrics instance
-   */
-  Metrics getMetrics();
 
   /**
    * Returns the stable identifier persisted with logs created by this provider. It must be unique
