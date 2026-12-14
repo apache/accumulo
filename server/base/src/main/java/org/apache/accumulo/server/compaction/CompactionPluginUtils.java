@@ -148,9 +148,6 @@ public class CompactionPluginUtils {
           public Collection<Summary> getSummaries(Collection<CompactableFile> files,
               Predicate<SummarizerConfiguration> summarySelector) {
 
-            // ELASTICITY_TODO this may open files for user tables in the manager, need to avoid
-            // this. See #3526
-
             try {
               var tableConf = context.getTableConfiguration(extent.tableId());
 
@@ -192,9 +189,6 @@ public class CompactionPluginUtils {
           @Override
           public Optional<SortedKeyValueIterator<Key,Value>> getSample(CompactableFile cf,
               SamplerConfiguration sc) {
-
-            // ELASTICITY_TODO this may open files for user tables in the manager, need to avoid
-            // this. See #3526
 
             try {
               var file = CompactableFileImpl.toStoredTabletFile(cf);
