@@ -145,10 +145,8 @@ public class MergeTablets extends AbstractFateOperation {
 
         // These compaction metadata entries will be deleted, queue up removal of the tmp file once
         // the compaction is no longer running
-        tabletMeta.getExternalCompactions().keySet().stream()
-            .map(ecid -> new Ample.OrphanedCompaction(ecid, tabletMeta.getExtent().tableId(),
-                tabletMeta.getDirName()))
-            .forEach(orphanedCompactions::add);
+        Ample.OrphanedCompaction.extractOrphans(tabletMeta, orphanedCompactions::add);
+
         if (orphanedCompactions.size() > 1000 && tabletsSeen > 1) {
           orphanedCompactions
               .forEach(rc -> log.trace("{} adding removed compaction {}", fateId, rc));

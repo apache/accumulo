@@ -47,6 +47,8 @@ import org.apache.accumulo.core.util.time.SteadyTime;
 import org.apache.hadoop.fs.Path;
 import org.apache.hadoop.io.Text;
 
+import com.google.common.net.HostAndPort;
+
 /**
  * Accumulo Metadata Persistence Layer. Entry point and abstractions layer for reading and updating
  * persisted Accumulo metadata. This metadata may be stored in Zookeeper or in Accumulo system
@@ -665,13 +667,30 @@ public interface Ample {
     throw new UnsupportedOperationException();
   }
 
-  record OrphanedCompaction(ExternalCompactionId id, TableId table, String outputFile) {
+  record OrphanedCompaction(ExternalCompactionId id, TableId table, HostAndPort compactor,
+      String outputFile) {
+
+    public static void extractOrphans(TabletMetadata tabletMeta,
+        Consumer<OrphanedCompaction> orphanConsumer) {
+      tabletMeta.getExternalCompactions().forEach(
+          (ecid, compMeta) -> orphanConsumer.accept(from(ecid, tabletMeta.getTableId(), compMeta)));
+    }
+
+    public static OrphanedCompaction from(ExternalCompactionId ecid, TableId tableId,
+        CompactionMetadata compMeta) {
+      return new Ample.OrphanedCompaction(ecid, tableId,
+          HostAndPort.fromString(compMeta.getCompactorId()),
+          compMeta.getOutputFile().getNormalizedPathStr());
+    }
   }
 
   /**
    * Tracks compactions that were removed from the metadata table but may still be running on
-   * compactors. The tmp files associated with these compactions can eventually be removed when the
-   * compaction is no longer running.
+   * compactors. The files associated with these compactions can eventually be removed when the
+   * compaction is no longer running. Some DFS impls may buffer locally while writing and upload the
+   * entire file on close. For this case deleting a file being written to may be a no-op and file
+   * would sitll be created later. Orphaned compactions wait until there is no evidence that a
+   * compactor might still be working on a file before deleting it.
    */
   interface OrphanedCompactionStore {
     Stream<OrphanedCompaction> list();

@@ -80,7 +80,7 @@ public class DeadCompactionDetector {
   }
 
   private static void compactionsFailed(ServerContext ctx,
-      Map<ExternalCompactionId,KeyExtent> compactions) {
+      Map<ExternalCompactionId,KeyExtent> compactions, Set<HostAndPort> unresponsiveCompactors) {
     // Need to process each level by itself because the conditional tablet mutator does not support
     // mutating multiple data levels at the same time. Also the conditional tablet mutator does not
     // support submitting multiple mutations for a single tablet, so need to group by extent.
@@ -93,12 +93,13 @@ public class DeadCompactionDetector {
           .computeIfAbsent(extent, e -> new HashSet<>()).add(ecid);
     });
 
-    groupedCompactions
-        .forEach((dataLevel, levelCompactions) -> compactionFailedForLevel(ctx, levelCompactions));
+    groupedCompactions.forEach((dataLevel, levelCompactions) -> compactionFailedForLevel(ctx,
+        levelCompactions, unresponsiveCompactors));
   }
 
   private static void compactionFailedForLevel(ServerContext ctx,
-      Map<KeyExtent,Set<ExternalCompactionId>> compactions) {
+      Map<KeyExtent,Set<ExternalCompactionId>> compactions,
+      Set<HostAndPort> unresponsiveCompactors) {
 
     // Insert GC candidates to clean up files for failed compactions. CompactionFailed is called
     // from the Compactor when either a compaction fails or is cancelled and it's called from the
@@ -112,20 +113,34 @@ public class DeadCompactionDetector {
         .forTablets(compactions.keySet(), Optional.empty()).fetch(ECOMP).build()) {
 
       Map<DataLevel,List<GcCandidate>> gcCandidates = new HashMap<>();
+      List<Ample.OrphanedCompaction> orphanedCompactions = new ArrayList<>();
+
       for (TabletMetadata tm : tablets) {
         var extent = tm.getExtent();
         // the intersection is compactions that are failed and still exist in metadata
         Sets.intersection(compactions.get(extent), tm.getExternalCompactions().keySet())
             .forEach(ecid -> {
-              var file =
-                  tm.getExternalCompactions().get(ecid).getOutputFile().getNormalizedPathStr();
-              gcCandidates.computeIfAbsent(DataLevel.of(tm.getTableId()), tid -> new ArrayList<>())
-                  .add(GcCandidate.forTabletFile(file));
+              var compMeta = tm.getExternalCompactions().get(ecid);
+              if (unresponsiveCompactors
+                  .contains(HostAndPort.fromString(compMeta.getCompactorId()))) {
+                // When a compactor is unresponsive add an orphaned compaction entry because this
+                // will delay inserting the GC candidate until the compactor is responsive. This
+                // avoids the GC attempting to delete a file a compactor is working and the deletion
+                // failing or being a false positive.
+                orphanedCompactions
+                    .add(Ample.OrphanedCompaction.from(ecid, tm.getTableId(), compMeta));
+              } else {
+                var file = compMeta.getOutputFile().getNormalizedPathStr();
+                gcCandidates
+                    .computeIfAbsent(DataLevel.of(tm.getTableId()), tid -> new ArrayList<>())
+                    .add(GcCandidate.forTabletFile(file));
+              }
             });
       }
 
       // write GC candidates to metadata table
       gcCandidates.forEach(ctx.getAmple()::putGcFileAndDirCandidates);
+      ctx.getAmple().orphanedCompactions().add(orphanedCompactions);
     }
 
     try (var tabletsMutator = ctx.getAmple().conditionallyMutateTablets()) {
@@ -276,7 +291,14 @@ public class DeadCompactionDetector {
     // merge and are no longer running.
     if (!orphanedCompactions.isEmpty()) {
       var runningSet = Objects.requireNonNull(compactors.running());
-      orphanedCompactions.removeIf(rc -> runningSet.contains(rc.id()));
+      // Orphaned compactions are inserted in the metadata table before the compaction is removed
+      // from tablet metadata. Want to ignore orphans that still have tablet metadata inorder to
+      // avoid inserting a gc candidate that may be removed as in use. Ignore orphans that are
+      // running or may be running in order to avoid deleting a file being written to as the delete
+      // may not be successful.
+      orphanedCompactions
+          .removeIf(rc -> runningSet.contains(rc.id()) || tabletCompactions.containsKey(rc.id())
+              || unresponsiveCounts.containsKey(rc.compactor()));
 
       Map<DataLevel,List<Ample.OrphanedCompaction>> partitioned = orphanedCompactions.stream()
           .collect(Collectors.groupingBy(oc -> DataLevel.of(oc.table())));
@@ -338,7 +360,8 @@ public class DeadCompactionDetector {
         log.info("Compaction believed to be dead, failing it: {}", tc);
       });
       compactionsFailed(context,
-          Maps.transformValues(tabletCompactions, tc -> tc == null ? null : tc.extent));
+          Maps.transformValues(tabletCompactions, tc -> tc == null ? null : tc.extent),
+          unresponsiveCounts.keySet());
       log.trace("Finished looking for dead compactions");
     }
   }

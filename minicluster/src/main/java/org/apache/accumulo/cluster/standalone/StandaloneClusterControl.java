@@ -238,9 +238,10 @@ public class StandaloneClusterControl implements ClusterControl {
 
   @Override
   public void stop(ServerType server, String hostname) throws IOException {
-    // TODO Use `accumulo admin stop` for tservers, instrument clean stop for GC, monitor
-    // instead kill
-
+    // Originally planned to use `accumulo admin stop` for tservers and implement clean stop for GC
+    // and monitor. Clean stop is now available for all server types via `accumulo admin
+    // stop-servers <host:port>`. Since stop() only provides hostname, the port is unavailable, so
+    // we will just use kill().
     kill(server, hostname);
   }
 
