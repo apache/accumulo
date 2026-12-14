@@ -413,8 +413,10 @@ public class InformationFetcher implements RemovalListener<ServerId,MetricRespon
     public void run() {
       final HostAndPort address = HostAndPort.fromParts(server.getHost(), server.getPort());
       try {
-        summary
-            .processExternalCompaction(ExternalCompactionUtil.getRunningCompaction(address, ctx));
+        var tec = ExternalCompactionUtil.getRunningCompaction(address, ctx);
+        if (tec != null && tec.getJob() != null && tec.getJob().getExternalCompactionId() != null) {
+          summary.processExternalCompaction(tec);
+        }
       } catch (Exception e) {
         summary.getProblemHosts().add(server);
         LOG.warn("Error gathering running compaction information from server: {}", address, e);
