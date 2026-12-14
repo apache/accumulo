@@ -27,7 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.nio.charset.CharacterCodingException;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.SortedMap;
+import java.util.Map;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -49,6 +49,7 @@ public class RootTabletMetadataTest {
   public void testConcurrentUpdate() throws Exception {
     int numThreads = 8;
     int iterationsPerThread = 500;
+    String row = RootTable.EXTENT.toMetaRow().toString();
     ExecutorService executor = Executors.newFixedThreadPool(numThreads);
     CyclicBarrier startBarrier = new CyclicBarrier(numThreads);
     List<Future<?>> futures = new ArrayList<>(numThreads);
@@ -58,10 +59,9 @@ public class RootTabletMetadataTest {
         final int threadId = t;
         futures.add(executor.submit(() -> {
           startBarrier.await(10, TimeUnit.SECONDS);
-          String row = RootTable.EXTENT.toMetaRow().toString();
           for (int i = 0; i < iterationsPerThread; i++) {
             RootTabletMetadata rtm = new RootTabletMetadata();
-            Mutation m = new Mutation(RootTable.EXTENT.toMetaRow());
+            Mutation m = new Mutation(row);
             String fam = "fam" + threadId;
             String qual1 = "q-" + threadId + "-" + i;
             String val1 = "val-" + threadId + "-" + i;
@@ -72,10 +72,8 @@ public class RootTabletMetadataTest {
 
             rtm.update(m);
 
-            SortedMap<Key,Value> kvs = rtm.toKeyValues();
-            assertEquals(2, kvs.size());
-            assertEquals(new Value(val1), kvs.get(new Key(row, fam, qual1, 1)));
-            assertEquals(new Value(val2), kvs.get(new Key(row, fam, qual2, 1)));
+            assertEquals(Map.of(new Key(row, fam, qual1, 1), new Value(val1),
+                new Key(row, fam, qual2, 1), new Value(val2)), rtm.toKeyValues());
           }
           return null;
         }));
@@ -115,9 +113,8 @@ public class RootTabletMetadataTest {
     rtm.update(validMutation);
 
     String row = RootTable.EXTENT.toMetaRow().toString();
-    SortedMap<Key,Value> kvs = new RootTabletMetadata(rtm.toJson()).toKeyValues();
-    assertEquals(1, kvs.size());
-    assertEquals(new Value("val"), kvs.get(new Key(row, "fam", "qual", 1)));
+    assertEquals(Map.of(new Key(row, "fam", "qual", 1), new Value("val")),
+        new RootTabletMetadata(rtm.toJson()).toKeyValues());
   }
 
   private static void assertInvalidUtf8Throws(byte[] fam, byte[] qual, byte[] val) {
@@ -126,6 +123,7 @@ public class RootTabletMetadataTest {
     m.put(fam, qual, val);
     IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () -> rtm.update(m));
     assertInstanceOf(CharacterCodingException.class, ex.getCause());
+    assertEquals(Map.of(), rtm.toKeyValues());
   }
 
   // Expected behavior from RootTabletMetadata.bytesToUtf8 and toJson: empty qualifier/value and
@@ -143,9 +141,7 @@ public class RootTabletMetadataTest {
 
     RootTabletMetadata parsed = new RootTabletMetadata(rtm.toJson());
     String row = RootTable.EXTENT.toMetaRow().toString();
-    SortedMap<Key,Value> kvs = parsed.toKeyValues();
-    assertEquals(2, kvs.size());
-    assertEquals(new Value(val), kvs.get(new Key(row, fam, qual, 1)));
-    assertEquals(new Value(""), kvs.get(new Key(row, "empty", "", 1)));
+    assertEquals(Map.of(new Key(row, fam, qual, 1), new Value(val), new Key(row, "empty", "", 1),
+        new Value("")), parsed.toKeyValues());
   }
 }
