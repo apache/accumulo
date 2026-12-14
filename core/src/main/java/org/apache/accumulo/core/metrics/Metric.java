@@ -398,7 +398,7 @@ public enum Metric {
 
   // WAL Metrics
   WAL_CREATES("accumulo.wal.creates", MetricType.FUNCTION_COUNTER,
-      "The number of WALs created. " + "Use the Metric GC_WAL_DELETED to track deletions.",
+      "The number of WALs created. Use the Metric GC_WAL_DELETED to track deletions.",
       MetricDocSection.TABLET_SERVER, "WALs Created", null, NUMBER),
   WAL_OPENS("accumulo.wal.opens", MetricType.FUNCTION_COUNTER,
       "The number of WALs opened for recovery sorting", MetricDocSection.TABLET_SERVER,

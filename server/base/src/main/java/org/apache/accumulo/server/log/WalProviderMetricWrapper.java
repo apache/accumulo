@@ -91,19 +91,23 @@ public class WalProviderMetricWrapper implements WalProvider {
     };
   }
 
+  @Override
   public String getId() {
     return provider.getId();
   }
 
+  @Override
   public void init(InitParameters params) {
     provider.init(params);
   }
 
+  @Override
   public Duration prepareForRecovery(String reference) throws IOException {
     prepares.incrementAndGet();
     return provider.prepareForRecovery(reference);
   }
 
+  @Override
   public Writer create(UUID id) throws IOException {
     creates.incrementAndGet();
     Writer writer = provider.create(id);
@@ -147,15 +151,18 @@ public class WalProviderMetricWrapper implements WalProvider {
     };
   }
 
+  @Override
   public InputStream open(String reference) throws IOException {
     opens.incrementAndGet();
     return provider.open(reference);
   }
 
+  @Override
   public boolean exists(String reference) throws IOException {
     return provider.exists(reference);
   }
 
+  @Override
   public void delete(String reference) throws IOException {
     provider.delete(reference);
   }
