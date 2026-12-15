@@ -70,6 +70,7 @@ import org.apache.accumulo.core.spi.crypto.CryptoServiceFactory;
 import org.apache.accumulo.core.util.AddressUtil;
 import org.apache.accumulo.core.util.threads.ThreadPools;
 import org.apache.accumulo.core.util.threads.Threads;
+import org.apache.accumulo.core.zookeeper.ZooCache;
 import org.apache.accumulo.server.compaction.CoordinatorLocationsFactory;
 import org.apache.accumulo.server.compaction.CoordinatorLocationsFactory.CoordinatorLocations;
 import org.apache.accumulo.server.conf.NamespaceConfiguration;
@@ -136,8 +137,20 @@ public class ServerContext extends ClientContext {
     this(ServerInfo.fromServerConfig(siteConfig), rgid);
   }
 
+  /**
+   * Create a server context with a specific set of ZooKeeper paths to watch via {@link ZooCache}
+   */
+  public ServerContext(SiteConfiguration siteConfig, ResourceGroupId rgid,
+      Set<String> zooCacheWatcherPaths) {
+    this(ServerInfo.fromServerConfig(siteConfig), rgid, zooCacheWatcherPaths);
+  }
+
   private ServerContext(ServerInfo info, ResourceGroupId rgid) {
-    super(info, info.getSiteConfiguration(), Threads.UEH);
+    this(info, rgid, createPersistentWatcherPaths());
+  }
+
+  private ServerContext(ServerInfo info, ResourceGroupId rgid, Set<String> zooCacheWatcherPaths) {
+    super(info, info.getSiteConfiguration(), Threads.UEH, zooCacheWatcherPaths);
     this.info = info;
     serverDirs = info.getServerDirs();
 

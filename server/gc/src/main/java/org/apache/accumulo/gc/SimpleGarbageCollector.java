@@ -34,9 +34,9 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.IntStream;
 
+import org.apache.accumulo.core.Constants;
 import org.apache.accumulo.core.cli.ServerOpts;
 import org.apache.accumulo.core.client.AccumuloClient;
-import org.apache.accumulo.core.client.admin.servers.ServerId;
 import org.apache.accumulo.core.client.admin.servers.ServerId.Type;
 import org.apache.accumulo.core.conf.AccumuloConfiguration;
 import org.apache.accumulo.core.conf.Property;
@@ -90,7 +90,8 @@ public class SimpleGarbageCollector extends AbstractServer {
   private final Timer lastCompactorCheck = Timer.startNew();
 
   protected SimpleGarbageCollector(ServerOpts opts, String[] args) {
-    super(ServerId.Type.GARBAGE_COLLECTOR, opts, ServerContext::new, args);
+    super(Type.GARBAGE_COLLECTOR, opts,
+        (siteConfig, rg) -> new ServerContext(siteConfig, rg, Set.of(Constants.ZUSERS)), args);
 
     final AccumuloConfiguration conf = getConfiguration();
 

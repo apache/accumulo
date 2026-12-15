@@ -213,7 +213,8 @@ public class ScanServer extends AbstractServer
   private volatile String currentAllowedTableRegex;
 
   public ScanServer(ServerOpts opts, String[] args) {
-    super(ServerId.Type.SCAN_SERVER, opts, ServerContext::new, args);
+    super(ServerId.Type.SCAN_SERVER, opts,
+        (siteConfig, rg) -> new ServerContext(siteConfig, rg, Set.of(Constants.ZUSERS)), args);
     context = super.getContext();
     LOG.info("Version " + Constants.VERSION);
     LOG.info("Instance " + getContext().getInstanceID());

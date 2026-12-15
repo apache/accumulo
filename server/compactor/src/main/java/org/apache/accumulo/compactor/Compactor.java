@@ -42,6 +42,7 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -53,6 +54,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.function.Supplier;
 
+import org.apache.accumulo.core.Constants;
 import org.apache.accumulo.core.cli.ServerOpts;
 import org.apache.accumulo.core.client.AccumuloSecurityException;
 import org.apache.accumulo.core.client.IteratorSetting;
@@ -235,7 +237,8 @@ public class Compactor extends AbstractServer implements MetricsProducer, Compac
 
   @VisibleForTesting
   protected Compactor(ServerOpts opts, String[] args) {
-    super(ServerId.Type.COMPACTOR, opts, ServerContext::new, args);
+    super(ServerId.Type.COMPACTOR, opts, (siteConfig, rg) -> new ServerContext(siteConfig, rg,
+        Set.of(Constants.ZUSERS, Constants.ZMANAGER_ASSIGNMENTS)), args);
   }
 
   @Override
