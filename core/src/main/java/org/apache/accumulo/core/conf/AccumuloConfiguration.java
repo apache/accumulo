@@ -471,12 +471,12 @@ public abstract class AccumuloConfiguration implements Iterable<Entry<String,Str
         String prop =
             Property.SSERV_SCAN_EXECUTORS_PREFIX.getKey() + name + "." + SCAN_EXEC_THREADS;
         String val = getAllPropertiesWithPrefix(Property.SSERV_SCAN_EXECUTORS_PREFIX).get(prop);
-        return Integer.parseInt(val);
+        return ConfigurationTypeHelper.getNumThreads(val);
       } else {
         String prop =
             Property.TSERV_SCAN_EXECUTORS_PREFIX.getKey() + name + "." + SCAN_EXEC_THREADS;
         String val = getAllPropertiesWithPrefix(Property.TSERV_SCAN_EXECUTORS_PREFIX).get(prop);
-        return Integer.parseInt(val);
+        return ConfigurationTypeHelper.getNumThreads(val);
       }
     }
   }

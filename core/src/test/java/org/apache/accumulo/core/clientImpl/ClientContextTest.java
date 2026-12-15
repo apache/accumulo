@@ -123,8 +123,7 @@ public class ClientContextTest {
     assertEquals(expectedTimeout, Long.MAX_VALUE);
     assertEquals(expectedTimeout, batchWriterConfig.getTimeout(MILLISECONDS));
 
-    int expectedThreads = ConfigurationTypeHelper
-        .getNumThreads(ClientProperty.BATCH_WRITER_THREADS_MAX.getDefaultValue());
+    int expectedThreads = ClientProperty.BATCH_WRITER_THREADS_MAX.getThreads(props);
     assertEquals(expectedThreads, batchWriterConfig.getMaxWriteThreads());
 
     Durability expectedDurability =
@@ -181,8 +180,7 @@ public class ClientContextTest {
     assertEquals(expectedTimeout, Long.MAX_VALUE);
     assertEquals(expectedTimeout, conditionalWriterConfig.getTimeout(MILLISECONDS));
 
-    int expectedThreads = ConfigurationTypeHelper
-        .getNumThreads(ClientProperty.CONDITIONAL_WRITER_THREADS_MAX.getDefaultValue());
+    int expectedThreads = ClientProperty.CONDITIONAL_WRITER_THREADS_MAX.getThreads(props);
     assertEquals(expectedThreads, conditionalWriterConfig.getMaxWriteThreads());
 
     Durability expectedDurability = Durability

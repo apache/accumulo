@@ -871,8 +871,10 @@ public class ClientContext implements AccumuloClient {
     checkArgument(authorizations != null, "authorizations is null");
     Scanner scanner =
         new ScannerImpl(this, requireNotOffline(getTableId(tableName), tableName), authorizations);
-    int batchSize = ClientProperty.SCANNER_BATCH_SIZE.getThreads(getClientProperties());
-    scanner.setBatchSize(batchSize);
+    Integer batchSize = ClientProperty.SCANNER_BATCH_SIZE.getInteger(getClientProperties());
+    if (batchSize != null) {
+      scanner.setBatchSize(batchSize);
+    }
     return scanner;
   }
 

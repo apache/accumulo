@@ -228,8 +228,8 @@ public class ConfigurationTypeHelper {
     }
     int nThreads;
     if (threads.toUpperCase().endsWith("C")) {
-      nThreads = Runtime.getRuntime().availableProcessors()
-          * Integer.parseInt(threads.substring(0, threads.length() - 1));
+      nThreads = Math.multiplyExact(Runtime.getRuntime().availableProcessors(),
+          Integer.parseInt(threads.substring(0, threads.length() - 1)));
     } else {
       nThreads = Integer.parseInt(threads);
     }
