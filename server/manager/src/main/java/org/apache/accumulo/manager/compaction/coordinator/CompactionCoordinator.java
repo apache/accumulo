@@ -49,7 +49,6 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
-import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -448,9 +447,8 @@ public class CompactionCoordinator
     boolean propDels = !job.isCompactingAll();
     FateId fateId = job.getSelectedFateId();
 
-    Consumer<String> directoryCreator = dir -> checkTabletDir(job.getExtent(), new Path(dir));
     ReferencedTabletFile newFile = TabletNameGenerator.getNextDataFilenameForMajc(propDels, ctx,
-        job.getExtent(), job.getTabletDir(), directoryCreator);
+        job.getExtent(), job.getTabletDir());
 
     return new CompactionMetadata(job.getJobFiles(), newFile, compactorAddress, job.getKind(),
         job.getPriority(), job.getGroup(), propDels, fateId);
@@ -507,6 +505,7 @@ public class CompactionCoordinator
           var result = tabletsMutator.process().get(extent);
 
           if (result.getStatus() == Ample.ConditionalResult.Status.ACCEPTED) {
+            checkTabletDir(extent, ecm.getOutputFile().getPath().getParent());
             return ecm;
           } else {
             return null;
