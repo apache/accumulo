@@ -171,9 +171,9 @@ public class TabletMetadataTest {
 
     mutation.at().family(LastLocationColumnFamily.NAME).qualifier("s000").put("server2:8555");
 
-    LogEntry le1 = LogEntry.fromPath("localhost+8020/" + UUID.randomUUID());
+    LogEntry le1 = LogEntry.fromPath("file:/accumulo/wal/localhost+8020/" + UUID.randomUUID());
     le1.addToMutation(mutation);
-    LogEntry le2 = LogEntry.fromPath("localhost+8020/" + UUID.randomUUID());
+    LogEntry le2 = LogEntry.fromPath("file:/accumulo/wal/localhost+8020/" + UUID.randomUUID());
     le2.addToMutation(mutation);
 
     StoredTabletFile sf1 = StoredTabletFile.of(new Path("hdfs://nn1/acc/tables/1/t-0001/sf1.rf"));
@@ -184,9 +184,9 @@ public class TabletMetadataTest {
     MERGED_COLUMN.put(mutation, new Value());
     FateId userCompactFateId = FateId.from(type, UUID.randomUUID());
     mutation.put(UserCompactionRequestedColumnFamily.STR_NAME, userCompactFateId.canonical(), "");
-    var unsplittableMeta =
-        UnSplittableMetadata.toUnSplittable(extent, 100, 110, 120, Set.of(sf1, sf2));
-    SplitColumnFamily.UNSPLITTABLE_COLUMN.put(mutation, new Value(unsplittableMeta.toBase64()));
+    var unsplittableMeta = UnSplittableMetadata.toUnSplittable(extent, 100, 110, 120,
+        Set.of(sf1, sf2), UnSplittableMetadata.Reason.NO_SPLIT_POINTS);
+    SplitColumnFamily.UNSPLITTABLE_COLUMN.put(mutation, new Value(unsplittableMeta.toValue()));
 
     SteadyTime suspensionTime = SteadyTime.from(1000L, TimeUnit.MILLISECONDS);
     TServerInstance ser1 = new TServerInstance(HostAndPort.fromParts("server1", 8555), "s001");
@@ -515,8 +515,8 @@ public class TabletMetadataTest {
     assertThrows(UnsupportedOperationException.class,
         () -> tm.getFilesMap().put(stf, new DataFileValue(0, 0, 0)));
     assertTrue(tm.getLogs().isEmpty());
-    assertThrows(UnsupportedOperationException.class,
-        () -> tm.getLogs().add(LogEntry.fromPath("localhost+8020/" + UUID.randomUUID())));
+    assertThrows(UnsupportedOperationException.class, () -> tm.getLogs()
+        .add(LogEntry.fromPath("file:/accumulo/wal/localhost+8020/" + UUID.randomUUID())));
     assertTrue(tm.getScans().isEmpty());
     assertThrows(UnsupportedOperationException.class, () -> tm.getScans().add(stf));
     assertTrue(tm.getLoaded().isEmpty());
@@ -534,7 +534,7 @@ public class TabletMetadataTest {
     b.table(TableId.of("4"));
     b.extCompaction(ecid, ecMeta);
     b.file(stf, new DataFileValue(0, 0, 0));
-    b.log(LogEntry.fromPath("localhost+8020/" + UUID.randomUUID()));
+    b.log(LogEntry.fromPath("file:/accumulo/wal/localhost+8020/" + UUID.randomUUID()));
     b.scan(stf);
     b.loadedFile(stf, FateId.from(FateInstanceType.USER, UUID.randomUUID()));
     b.compacted(FateId.from(FateInstanceType.USER, UUID.randomUUID()));
@@ -552,8 +552,8 @@ public class TabletMetadataTest {
     assertThrows(UnsupportedOperationException.class,
         () -> tm2.getFilesMap().put(stf, new DataFileValue(0, 0, 0)));
     assertEquals(1, tm2.getLogs().size());
-    assertThrows(UnsupportedOperationException.class,
-        () -> tm2.getLogs().add(LogEntry.fromPath("localhost+8020/" + UUID.randomUUID())));
+    assertThrows(UnsupportedOperationException.class, () -> tm2.getLogs()
+        .add(LogEntry.fromPath("file:/accumulo/wal/localhost+8020/" + UUID.randomUUID())));
     assertEquals(1, tm2.getScans().size());
     assertThrows(UnsupportedOperationException.class, () -> tm2.getScans().add(stf));
     assertEquals(1, tm2.getLoaded().size());
@@ -612,18 +612,19 @@ public class TabletMetadataTest {
         new Range("a", false, "b", true));
 
     // Test with files
-    var unsplittableMeta1 =
-        UnSplittableMetadata.toUnSplittable(extent, 100, 110, 120, Set.of(sf1, sf2, sf3));
+    var unsplittableMeta1 = UnSplittableMetadata.toUnSplittable(extent, 100, 110, 120,
+        Set.of(sf1, sf2, sf3), UnSplittableMetadata.Reason.NO_SPLIT_POINTS);
     Mutation mutation = TabletColumnFamily.createPrevRowMutation(extent);
-    SplitColumnFamily.UNSPLITTABLE_COLUMN.put(mutation, new Value(unsplittableMeta1.toBase64()));
+    SplitColumnFamily.UNSPLITTABLE_COLUMN.put(mutation, new Value(unsplittableMeta1.toValue()));
     TabletMetadata tm = TabletMetadata.convertRow(toRowMap(mutation).entrySet().iterator(),
         EnumSet.of(UNSPLITTABLE), true, false);
     assertUnsplittable(unsplittableMeta1, tm.getUnSplittable(), true);
 
     // Test empty file set
-    var unsplittableMeta2 = UnSplittableMetadata.toUnSplittable(extent, 100, 110, 120, Set.of());
+    var unsplittableMeta2 = UnSplittableMetadata.toUnSplittable(extent, 100, 110, 120, Set.of(),
+        UnSplittableMetadata.Reason.NO_SPLIT_POINTS);
     mutation = TabletColumnFamily.createPrevRowMutation(extent);
-    SplitColumnFamily.UNSPLITTABLE_COLUMN.put(mutation, new Value(unsplittableMeta2.toBase64()));
+    SplitColumnFamily.UNSPLITTABLE_COLUMN.put(mutation, new Value(unsplittableMeta2.toValue()));
     tm = TabletMetadata.convertRow(toRowMap(mutation).entrySet().iterator(),
         EnumSet.of(UNSPLITTABLE), true, false);
     assertUnsplittable(unsplittableMeta2, tm.getUnSplittable(), true);
@@ -633,10 +634,10 @@ public class TabletMetadataTest {
 
     // Test with ranges
     // use sf4 which includes sf4 instead of sf3 which has a range
-    var unsplittableMeta3 =
-        UnSplittableMetadata.toUnSplittable(extent, 100, 110, 120, Set.of(sf1, sf2, sf4));
+    var unsplittableMeta3 = UnSplittableMetadata.toUnSplittable(extent, 100, 110, 120,
+        Set.of(sf1, sf2, sf4), UnSplittableMetadata.Reason.NO_SPLIT_POINTS);
     mutation = TabletColumnFamily.createPrevRowMutation(extent);
-    SplitColumnFamily.UNSPLITTABLE_COLUMN.put(mutation, new Value(unsplittableMeta3.toBase64()));
+    SplitColumnFamily.UNSPLITTABLE_COLUMN.put(mutation, new Value(unsplittableMeta3.toValue()));
     tm = TabletMetadata.convertRow(toRowMap(mutation).entrySet().iterator(),
         EnumSet.of(UNSPLITTABLE), true, false);
     assertUnsplittable(unsplittableMeta3, tm.getUnSplittable(), true);
@@ -668,9 +669,12 @@ public class TabletMetadataTest {
     StoredTabletFile sf3 = StoredTabletFile.of(new Path("hdfs://nn1/acc/tables/1/t-0001/sf1.rf"),
         new Range("a", false, "d", true));
 
-    var meta1 = UnSplittableMetadata.toUnSplittable(extent, 100, 110, 120, Set.of(sf1));
-    var meta2 = UnSplittableMetadata.toUnSplittable(extent, 100, 110, 120, Set.of(sf2));
-    var meta3 = UnSplittableMetadata.toUnSplittable(extent, 100, 110, 120, Set.of(sf3));
+    var meta1 = UnSplittableMetadata.toUnSplittable(extent, 100, 110, 120, Set.of(sf1),
+        UnSplittableMetadata.Reason.NO_SPLIT_POINTS);
+    var meta2 = UnSplittableMetadata.toUnSplittable(extent, 100, 110, 120, Set.of(sf2),
+        UnSplittableMetadata.Reason.NO_SPLIT_POINTS);
+    var meta3 = UnSplittableMetadata.toUnSplittable(extent, 100, 110, 120, Set.of(sf3),
+        UnSplittableMetadata.Reason.NO_SPLIT_POINTS);
 
     // compare each against the others to make sure not equal
     assertUnsplittable(meta1, meta2, false);
@@ -682,7 +686,7 @@ public class TabletMetadataTest {
       boolean equal) {
     assertEquals(equal, meta1.equals(meta2));
     assertEquals(equal, meta1.hashCode() == meta2.hashCode());
-    assertEquals(equal, meta1.toBase64().equals(meta2.toBase64()));
+    assertEquals(equal, meta1.toValue().equals(meta2.toValue()));
   }
 
   @Test
@@ -829,14 +833,14 @@ public class TabletMetadataTest {
         new CompactionMetadata(Set.of(sf1, sf2), rf1, "cid1", CompactionKind.USER, (short) 3,
             ResourceGroupId.of("Q1"), true, FateId.from(type, UUID.randomUUID()));
 
-    LogEntry le1 = LogEntry.fromPath("localhost+8020/" + UUID.randomUUID());
-    LogEntry le2 = LogEntry.fromPath("localhost+8020/" + UUID.randomUUID());
+    LogEntry le1 = LogEntry.fromPath("file:/accumulo/wal/localhost+8020/" + UUID.randomUUID());
+    LogEntry le2 = LogEntry.fromPath("file:/accumulo/wal/localhost+8020/" + UUID.randomUUID());
 
     FateId selFilesFateId = FateId.from(type, UUID.randomUUID());
     SelectedFiles selFiles = new SelectedFiles(Set.of(sf1, sf4), false, selFilesFateId,
         SteadyTime.from(100_000, TimeUnit.NANOSECONDS));
-    var unsplittableMeta =
-        UnSplittableMetadata.toUnSplittable(extent, 100, 110, 120, Set.of(sf1, sf2));
+    var unsplittableMeta = UnSplittableMetadata.toUnSplittable(extent, 100, 110, 120,
+        Set.of(sf1, sf2), UnSplittableMetadata.Reason.NO_SPLIT_POINTS);
 
     TabletMetadata tm3 = TabletMetadata.builder(extent).putExternalCompaction(ecid1, ecm)
         .putSuspension(ser1, SteadyTime.from(45L, TimeUnit.MILLISECONDS))

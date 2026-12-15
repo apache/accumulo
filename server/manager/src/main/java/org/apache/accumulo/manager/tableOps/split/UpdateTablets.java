@@ -274,10 +274,8 @@ public class UpdateTablets extends AbstractFateOperation {
 
     // queue up the tmp files related to these compaction metadata entries to be eventually deleted
     // once the compaction is no longer running
-    var removedCompactions = tabletMetadata.getExternalCompactions().keySet().stream()
-        .map(ecid -> new Ample.OrphanedCompaction(ecid, tabletMetadata.getExtent().tableId(),
-            tabletMetadata.getDirName()))
-        .toList();
+    var removedCompactions = new ArrayList<Ample.OrphanedCompaction>();
+    Ample.OrphanedCompaction.extractOrphans(tabletMetadata, removedCompactions::add);
     removedCompactions.forEach(rc -> log.trace("{} adding removed compaction {}", fateId, rc));
     ctx.getAmple().orphanedCompactions().add(removedCompactions);
 

@@ -19,17 +19,18 @@
 package org.apache.accumulo.core.conf;
 
 import static java.util.Objects.requireNonNull;
+import static org.apache.accumulo.core.util.LazySingletons.GSON;
 
 import java.io.IOException;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
@@ -46,7 +47,8 @@ import org.slf4j.LoggerFactory;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.base.Preconditions;
-import com.google.gson.JsonParser;
+import com.google.common.collect.Sets;
+import com.google.gson.reflect.TypeToken;
 
 /**
  * Types of {@link Property} values. Each type has a short name, a description, and a regex which
@@ -485,9 +487,11 @@ public enum PropertyType {
     public boolean test(String s) {
       final Set<Fate.FateOperation> seenFateOps = new HashSet<>();
       final int maxPoolNameLen = 64;
+      int starCount = 0;
 
       try {
-        final var json = JsonParser.parseString(s).getAsJsonObject();
+        var typeToken = new TypeToken<Map<String,Map<String,Integer>>>() {};
+        final var json = GSON.get().fromJson(s, typeToken);
 
         for (var entry : json.entrySet()) {
           var poolName = entry.getKey();
@@ -499,7 +503,7 @@ public enum PropertyType {
             return false;
           }
 
-          var poolConfigSet = entry.getValue().getAsJsonObject().entrySet();
+          var poolConfigSet = entry.getValue().entrySet();
           if (poolConfigSet.size() != 1) {
             log.warn(
                 "Unexpected property value {} for {}. Expected one entry for {} but saw {}. Property was unchanged",
@@ -509,7 +513,7 @@ public enum PropertyType {
 
           var poolConfig = poolConfigSet.iterator().next();
 
-          var poolSize = poolConfig.getValue().getAsInt();
+          var poolSize = poolConfig.getValue();
           if (poolSize <= 0) {
             log.warn(
                 "Unexpected property value {} for {}. Must be a valid thread pool size (>0), saw {}. Property was unchanged",
@@ -519,6 +523,16 @@ public enum PropertyType {
 
           var fateOpsStrArr = poolConfig.getKey().split(",");
           for (String fateOpStr : fateOpsStrArr) {
+            if (fateOpStr.equals("*")) {
+              starCount++;
+              if (starCount > 1) {
+                log.warn(
+                    "Unexpected property value {} for {}. Can only use '*' once. Property was unchanged",
+                    s, name);
+                return false;
+              }
+              continue;
+            }
             Fate.FateOperation fateOp = Fate.FateOperation.valueOf(fateOpStr);
             if (!seenFateOps.add(fateOp)) {
               log.warn(
@@ -534,11 +548,15 @@ public enum PropertyType {
         return false;
       }
 
-      if (!allFateOps.equals(seenFateOps)) {
+      if (starCount == 0 && !allFateOps.equals(seenFateOps)) {
         log.warn(
-            "Unexpected property value {} for {}. Not all fate operations found. Expected to see {} but saw {}. Property was unchanged",
-            s, name, allFateOps.stream().sorted().collect(Collectors.toList()),
-            seenFateOps.stream().sorted().collect(Collectors.toList()));
+            "Unexpected property value {} for {}. Not all fate operations found. Expected to see {}. Property was unchanged",
+            s, name, Sets.difference(allFateOps, seenFateOps));
+        return false;
+      } else if (starCount > 0 && allFateOps.equals(seenFateOps)) {
+        log.warn(
+            "Unexpected property value {} for {}. The '*' has nothing assigned to it. Property was unchanged",
+            s, name);
         return false;
       }
 

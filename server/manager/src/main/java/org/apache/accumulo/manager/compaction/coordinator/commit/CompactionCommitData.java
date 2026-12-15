@@ -54,7 +54,7 @@ public class CompactionCommitData implements Serializable {
       obj.addProperty("kind", src.kind.name());
       obj.addProperty("ecid", src.ecid);
       obj.addProperty("extent", src.textent.toString());
-      obj.addProperty("outputTmpPath", src.outputTmpPath);
+      obj.addProperty("outputFile", src.outputFile);
       obj.addProperty("entriesRead", src.stats.getEntriesRead());
       obj.addProperty("entriesWritten", src.stats.getEntriesWritten());
       obj.addProperty("fileSize", src.stats.getFileSize());
@@ -68,7 +68,7 @@ public class CompactionCommitData implements Serializable {
   private static final long serialVersionUID = 1L;
   final CompactionKind kind;
   final HashSet<String> inputPaths; // type must be serializable
-  final String outputTmpPath;
+  final String outputFile;
   final String ecid;
   final TKeyExtent textent;
   final TCompactionStats stats;
@@ -80,7 +80,7 @@ public class CompactionCommitData implements Serializable {
     this.kind = ecm.getKind();
     this.inputPaths = ecm.getJobFiles().stream().map(StoredTabletFile::getMetadata)
         .collect(Collectors.toCollection(HashSet::new));
-    this.outputTmpPath = ecm.getCompactTmpName().getNormalizedPathStr();
+    this.outputFile = ecm.getOutputFile().getNormalizedPathStr();
     this.stats = stats;
   }
 

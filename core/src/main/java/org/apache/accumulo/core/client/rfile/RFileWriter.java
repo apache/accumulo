@@ -24,6 +24,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map.Entry;
 import java.util.Set;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 
 import org.apache.accumulo.core.client.admin.TableOperations;
 import org.apache.accumulo.core.data.ArrayByteSequence;
@@ -32,6 +34,7 @@ import org.apache.accumulo.core.data.Key;
 import org.apache.accumulo.core.data.LoadPlan;
 import org.apache.accumulo.core.data.Value;
 import org.apache.accumulo.core.file.FileSKVWriter;
+import org.apache.accumulo.core.logging.FileOperationsLogger;
 import org.apache.accumulo.core.security.ColumnVisibility;
 import org.apache.commons.collections4.map.LRUMap;
 
@@ -97,11 +100,13 @@ public class RFileWriter implements AutoCloseable {
   private final LoadPlanCollector loadPlanCollector;
   private boolean startedLG;
   private boolean startedDefaultLG;
+  private final ScheduledExecutorService executor = Executors.newScheduledThreadPool(1);
 
   RFileWriter(FileSKVWriter fileSKVWriter, int visCacheSize, LoadPlanCollector loadPlanCollector) {
     this.writer = fileSKVWriter;
     this.validVisibilities = new LRUMap<>(visCacheSize);
     this.loadPlanCollector = loadPlanCollector;
+    FileOperationsLogger.startLoggingFileSystemMetrics(executor);
   }
 
   private void _startNewLocalityGroup(String name, Set<ByteSequence> columnFamilies)
@@ -256,6 +261,7 @@ public class RFileWriter implements AutoCloseable {
 
   @Override
   public void close() throws IOException {
+    executor.shutdownNow();
     try {
       writer.close();
     } finally {

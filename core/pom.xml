@@ -74,10 +74,6 @@
       <artifactId>commons-io</artifactId>
     </dependency>
     <dependency>
-      <groupId>commons-logging</groupId>
-      <artifactId>commons-logging</artifactId>
-    </dependency>
-    <dependency>
       <groupId>io.micrometer</groupId>
       <artifactId>micrometer-core</artifactId>
     </dependency>
@@ -153,7 +149,7 @@
     <dependency>
       <groupId>at.yawk.lz4</groupId>
       <artifactId>lz4-java</artifactId>
-      <version>1.11.1</version>
+      <version>1.11.4</version>
       <scope>test</scope>
     </dependency>
     <dependency>
@@ -222,7 +218,7 @@
                   <exclude>src/main/java/org/apache/accumulo/core/bloomfilter/*.java</exclude>
                   <exclude>src/main/java/org/apache/accumulo/core/util/CountingInputStream.java</exclude>
                   <exclude>src/main/java/org/apache/accumulo/core/util/HostAndPort.java</exclude>
-                  <exclude>src/test/resources/*.jceks</exclude>
+                  <exclude>src/test/resources/org/apache/accumulo/core/*.jceks</exclude>
                 </excludes>
               </licenseSet>
             </licenseSets>
@@ -234,7 +230,7 @@
           <configuration>
             <excludes>
               <exclude>src/main/java/org/apache/accumulo/core/bloomfilter/*.java</exclude>
-              <exclude>src/test/resources/*.jceks</exclude>
+              <exclude>src/test/resources/org/apache/accumulo/core/*.jceks</exclude>
             </excludes>
           </configuration>
         </plugin>

@@ -43,6 +43,7 @@ import org.apache.accumulo.core.client.AccumuloException;
 import org.apache.accumulo.core.client.AccumuloSecurityException;
 import org.apache.accumulo.core.client.ConditionalWriter;
 import org.apache.accumulo.core.client.ConditionalWriterConfig;
+import org.apache.accumulo.core.client.IsolatedScanner;
 import org.apache.accumulo.core.client.Scanner;
 import org.apache.accumulo.core.client.TableNotFoundException;
 import org.apache.accumulo.core.clientImpl.ClientContext;
@@ -278,6 +279,47 @@ public class UserFateStore<T> extends AbstractFateStore<T> {
         // the dead transaction. If it was not written, the next cycle/call to
         // deleteDeadReservations() will try again.
       }
+    }
+  }
+
+  @Override
+  @SuppressWarnings("unchecked")
+  public TxSnapshot<T> readSnapshot(FateId fateId) {
+    try (Scanner scanner =
+        new IsolatedScanner(context.createScanner(tableName, Authorizations.EMPTY))) {
+      scanner.setRange(getRow(fateId));
+
+      // fetch each column needed for the record
+      TxAdminColumnFamily.STATUS_COLUMN.fetch(scanner);
+      TxAdminColumnFamily.FATE_OP_COLUMN.fetch(scanner);
+      scanner.fetchColumnFamily(RepoColumnFamily.NAME);
+      TxColumnFamily.CREATE_TIME_COLUMN.fetch(scanner);
+
+      // fields for the TxSnapshot record
+      TStatus status = TStatus.UNKNOWN;
+      FateOperation op = null;
+      Repo<T> top = null;
+      long createdTime = 0;
+
+      // loop through scanner entries, build TxSnapshot record
+      for (Entry<Key,Value> entry : scanner) {
+        Text colf = entry.getKey().getColumnFamily();
+        Value val = entry.getValue();
+        if (TxAdminColumnFamily.STATUS_COLUMN.hasColumns(entry.getKey())) {
+          status = TStatus.valueOf(val.toString());
+        } else if (TxAdminColumnFamily.FATE_OP_COLUMN.hasColumns(entry.getKey())) {
+          op = (Fate.FateOperation) deserializeTxInfo(TxInfo.FATE_OP, val.get());
+        } else if (RepoColumnFamily.NAME.equals(colf)) {
+          if (top == null) {
+            top = (Repo<T>) deserialize(entry.getValue().get());
+          }
+        } else if (TxColumnFamily.CREATE_TIME_COLUMN.hasColumns(entry.getKey())) {
+          createdTime = Long.parseLong(val.toString());
+        }
+      }
+      return new TxSnapshot<>(status, op, top, createdTime);
+    } catch (TableNotFoundException e) {
+      throw new IllegalStateException(tableName + " not found!", e);
     }
   }
 
@@ -544,10 +586,17 @@ public class UserFateStore<T> extends AbstractFateStore<T> {
       super(fateId, reservation);
     }
 
+    private FateMutatorImpl<T> newReservedMutator() {
+      Preconditions.checkState(isReserved(),
+          "Attempted write on unreserved FATE transaction: " + fateId);
+      Preconditions.checkState(!deleted, "Attempted write on deleted FATE transaction: " + fateId);
+      FateMutatorImpl<T> mutator = newMutator(fateId);
+      mutator.requireReserved(reservation);
+      return mutator;
+    }
+
     @Override
     public Repo<T> top() {
-      verifyReservedAndNotDeleted(false);
-
       return scanTx(scanner -> {
         scanner.setRange(getRow(fateId));
         scanner.setBatchSize(1);
@@ -562,8 +611,6 @@ public class UserFateStore<T> extends AbstractFateStore<T> {
 
     @Override
     public List<ReadOnlyRepo<T>> getStack() {
-      verifyReservedAndNotDeleted(false);
-
       return scanTx(scanner -> {
         scanner.setRange(getRow(fateId));
         scanner.fetchColumnFamily(RepoColumnFamily.NAME);
@@ -577,8 +624,6 @@ public class UserFateStore<T> extends AbstractFateStore<T> {
 
     @Override
     public Serializable getTransactionInfo(TxInfo txInfo) {
-      verifyReservedAndNotDeleted(false);
-
       try (Scanner scanner = context.createScanner(tableName, Authorizations.EMPTY)) {
         scanner.setRange(getRow(fateId));
 
@@ -600,8 +645,6 @@ public class UserFateStore<T> extends AbstractFateStore<T> {
 
     @Override
     public long timeCreated() {
-      verifyReservedAndNotDeleted(false);
-
       return scanTx(scanner -> {
         scanner.setRange(getRow(fateId));
         TxColumnFamily.CREATE_TIME_COLUMN.fetch(scanner);
@@ -612,8 +655,6 @@ public class UserFateStore<T> extends AbstractFateStore<T> {
 
     @Override
     public void push(Repo<T> repo) throws StackOverflowException {
-      verifyReservedAndNotDeleted(true);
-
       Optional<Integer> top = findTop();
 
       if (top.filter(t -> t >= MAX_REPOS).isPresent()) {
@@ -621,41 +662,32 @@ public class UserFateStore<T> extends AbstractFateStore<T> {
       }
 
       FateMutator<T> fateMutator =
-          newMutator(fateId).requireStatus(REQ_PUSH_STATUS.toArray(TStatus[]::new));
+          newReservedMutator().requireStatus(REQ_PUSH_STATUS.toArray(TStatus[]::new));
       fateMutator.putRepo(top.map(t -> t + 1).orElse(1), repo).mutate();
     }
 
     @Override
     public void pop() {
-      verifyReservedAndNotDeleted(true);
-
       Optional<Integer> top = findTop();
-      top.ifPresent(t -> newMutator(fateId).requireStatus(REQ_POP_STATUS.toArray(TStatus[]::new))
-          .deleteRepo(t).mutate());
+      newReservedMutator().requireStatus(REQ_POP_STATUS.toArray(TStatus[]::new))
+          .deleteRepo(top.orElseThrow()).mutate();
     }
 
     @Override
     public void setStatus(TStatus status) {
-      verifyReservedAndNotDeleted(true);
-
-      newMutator(fateId).putStatus(status).mutate();
+      newReservedMutator().putStatus(status).mutate();
       observedStatus = status;
     }
 
     @Override
     public void setTransactionInfo(TxInfo txInfo, Serializable so) {
-      verifyReservedAndNotDeleted(true);
-
       final byte[] serialized = serializeTxInfo(so);
-
-      newMutator(fateId).putTxInfo(txInfo, serialized).mutate();
+      newReservedMutator().putTxInfo(txInfo, serialized).mutate();
     }
 
     @Override
     public void delete() {
-      verifyReservedAndNotDeleted(true);
-
-      var mutator = newMutator(fateId);
+      var mutator = newReservedMutator();
       mutator.requireStatus(REQ_DELETE_STATUS.toArray(TStatus[]::new));
       mutator.delete().mutate();
       this.deleted = true;
@@ -663,9 +695,7 @@ public class UserFateStore<T> extends AbstractFateStore<T> {
 
     @Override
     public void forceDelete() {
-      verifyReservedAndNotDeleted(true);
-
-      var mutator = newMutator(fateId);
+      var mutator = newReservedMutator();
       mutator.requireStatus(REQ_FORCE_DELETE_STATUS.toArray(TStatus[]::new));
       mutator.delete().mutate();
       this.deleted = true;

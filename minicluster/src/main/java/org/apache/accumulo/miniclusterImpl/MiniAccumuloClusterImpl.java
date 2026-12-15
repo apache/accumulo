@@ -49,7 +49,6 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Future;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -61,6 +60,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import org.apache.accumulo.cluster.AccumuloCluster;
+import org.apache.accumulo.core.Constants;
 import org.apache.accumulo.core.client.Accumulo;
 import org.apache.accumulo.core.client.AccumuloClient;
 import org.apache.accumulo.core.client.TableNotFoundException;
@@ -102,14 +102,12 @@ import org.apache.accumulo.minicluster.MiniAccumuloCluster;
 import org.apache.accumulo.minicluster.ServerType;
 import org.apache.accumulo.server.ServerContext;
 import org.apache.accumulo.server.init.Initialize;
-import org.apache.accumulo.server.util.AccumuloStatus;
 import org.apache.accumulo.server.util.PortUtils;
 import org.apache.accumulo.server.util.ZooZap;
 import org.apache.accumulo.start.Main;
 import org.apache.accumulo.start.spi.KeywordExecutable;
 import org.apache.commons.io.IOUtils;
 import org.apache.hadoop.conf.Configuration;
-import org.apache.hadoop.fs.CommonConfigurationKeys;
 import org.apache.hadoop.fs.FileSystem;
 import org.apache.hadoop.fs.Path;
 import org.apache.hadoop.hdfs.DFSConfigKeys;
@@ -198,11 +196,8 @@ public class MiniAccumuloClusterImpl implements AccumuloCluster {
     mkdirs(config.getLibDir().toPath());
     mkdirs(config.getLibExtDir().toPath());
 
-    if (!config.useExistingInstance()) {
-      if (!config.useExistingZooKeepers()) {
-        mkdirs(config.getZooKeeperDir().toPath());
-      }
-      mkdirs(config.getAccumuloDir().toPath());
+    if (!config.useExistingZooKeepers()) {
+      mkdirs(config.getZooKeeperDir().toPath());
     }
 
     java.nio.file.Path confDir = config.getConfDir().toPath();
@@ -241,8 +236,6 @@ public class MiniAccumuloClusterImpl implements AccumuloCluster {
       Map<String,String> siteConfig = config.getSiteConfig();
       siteConfig.put(Property.INSTANCE_VOLUMES.getKey(), dfsUri + "/accumulo");
       config.setSiteConfig(siteConfig);
-    } else if (config.useExistingInstance()) {
-      dfsUri = loadExistingHadoopConfiguration().get(CommonConfigurationKeys.FS_DEFAULT_NAME_KEY);
     } else {
       dfsUri = "file:///";
     }
@@ -272,14 +265,14 @@ public class MiniAccumuloClusterImpl implements AccumuloCluster {
       @Override
       public ServiceLock getServiceLock() {
         // Override getServiceLock because any call to setServiceLock
-        // will set the SingletonManager.MODE to SERVER and we may not
-        // want that side-effect.
+        // will set the SingletonManager.MODE to SERVER, and we may not
+        // want that side effect.
         return miniLock;
       }
 
     });
 
-    if (!config.useExistingInstance() && !config.useExistingZooKeepers()) {
+    if (!config.useExistingZooKeepers()) {
       zooCfgFile = confDir.resolve("zoo.cfg");
       BufferedWriter fileWriter = Files.newBufferedWriter(zooCfgFile);
 
@@ -530,114 +523,97 @@ public class MiniAccumuloClusterImpl implements AccumuloCluster {
 
     MiniAccumuloClusterControl control = getClusterControl();
 
-    if (config.useExistingInstance()) {
-      String instanceName = getServerContext().getInstanceName();
-      if (instanceName == null || instanceName.isBlank()) {
-        throw new IllegalStateException("Unable to read instance name from zookeeper.");
-      }
-
-      config.setInstanceName(instanceName);
-      if (!AccumuloStatus.isAccumuloOffline(getServerContext())) {
-        throw new IllegalStateException(
-            "The Accumulo instance being used is already running. Aborting.");
-      }
-    } else {
-      if (!initialized) {
-        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-          try {
-            if (clusterState != State.TERMINATED) {
-              MiniAccumuloClusterImpl.this.stop();
-              MiniAccumuloClusterImpl.this.terminate();
-            }
-          } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            log.error("The stopping of MiniAccumuloCluster was interrupted.", e);
-          } catch (Exception e) {
-            log.error("Exception while attempting to stop the MiniAccumuloCluster.", e);
+    if (!initialized) {
+      Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+        try {
+          if (clusterState != State.TERMINATED) {
+            MiniAccumuloClusterImpl.this.stop();
+            MiniAccumuloClusterImpl.this.terminate();
           }
-        }));
-      }
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          log.error("The stopping of MiniAccumuloCluster was interrupted.", e);
+        } catch (Exception e) {
+          log.error("Exception while attempting to stop the MiniAccumuloCluster.", e);
+        }
+      }));
+    }
 
+    if (!config.useExistingZooKeepers()) {
+      log.warn("Starting ZooKeeper");
+      control.start(ServerType.ZOOKEEPER);
+    }
+
+    if (!initialized) {
       if (!config.useExistingZooKeepers()) {
-        log.warn("Starting ZooKeeper");
-        control.start(ServerType.ZOOKEEPER);
-      }
-
-      if (!initialized) {
-        if (!config.useExistingZooKeepers()) {
-          // sleep a little bit to let zookeeper come up before calling init, seems to work better
-          long startTime = System.currentTimeMillis();
-          while (true) {
-            try (Socket s = new Socket(MiniAccumuloConfigImpl.DEFAULT_ZOOKEEPER_HOST,
-                config.getZooKeeperPort())) {
-              s.setReuseAddress(true);
-              s.getOutputStream().write("ruok\n".getBytes(UTF_8));
-              s.getOutputStream().flush();
-              byte[] buffer = new byte[100];
-              int n = s.getInputStream().read(buffer);
-              if (n >= 4 && new String(buffer, 0, 4, UTF_8).equals("imok")) {
-                break;
-              }
-            } catch (IOException | RuntimeException e) {
-              if (System.currentTimeMillis() - startTime >= config.getZooKeeperStartupTime()) {
-                throw new ZooKeeperBindException("Zookeeper did not start within "
-                    + (config.getZooKeeperStartupTime() / 1000) + " seconds. Check the logs in "
-                    + config.getLogDir() + " for errors.  Last exception: " + e);
-              }
-              // Don't spin absurdly fast
-              sleepUninterruptibly(250, TimeUnit.MILLISECONDS);
+        // sleep a little bit to let zookeeper come up before calling init, seems to work better
+        long startTime = System.currentTimeMillis();
+        while (true) {
+          try (Socket s = new Socket(MiniAccumuloConfigImpl.DEFAULT_ZOOKEEPER_HOST,
+              config.getZooKeeperPort())) {
+            s.setReuseAddress(true);
+            s.getOutputStream().write("ruok\n".getBytes(UTF_8));
+            s.getOutputStream().flush();
+            byte[] buffer = new byte[100];
+            int n = s.getInputStream().read(buffer);
+            if (n >= 4 && new String(buffer, 0, 4, UTF_8).equals("imok")) {
+              break;
             }
+          } catch (IOException | RuntimeException e) {
+            if (System.currentTimeMillis() - startTime >= config.getZooKeeperStartupTime()) {
+              throw new ZooKeeperBindException("Zookeeper did not start within "
+                  + (config.getZooKeeperStartupTime() / 1000) + " seconds. Check the logs in "
+                  + config.getLogDir() + " for errors.  Last exception: " + e);
+            }
+            // Don't spin absurdly fast
+            sleepUninterruptibly(250, TimeUnit.MILLISECONDS);
           }
         }
-
-        LinkedList<String> args = new LinkedList<>();
-        args.add("--instance-name");
-        args.add(config.getInstanceName());
-        args.add("--user");
-        args.add(config.getRootUserName());
-        args.add("--clear-instance-name");
-
-        // If we aren't using SASL, add in the root password
-        final String saslEnabled =
-            config.getSiteConfig().get(Property.INSTANCE_RPC_SASL_ENABLED.getKey());
-        if (saslEnabled == null || !Boolean.parseBoolean(saslEnabled)) {
-          args.add("--password");
-          args.add(config.getRootPassword());
-        }
-
-        log.warn("Initializing ZooKeeper");
-        Process initProcess = exec(Initialize.class, args.toArray(new String[0])).getProcess();
-        int ret = initProcess.waitFor();
-        if (ret != 0) {
-          throw new IllegalStateException("Initialize process returned " + ret
-              + ". Check the logs in " + config.getLogDir() + " for errors.");
-        }
-        initialized = true;
-      } else {
-        log.warn("Not initializing ZooKeeper, already initialized");
       }
+
+      LinkedList<String> args = new LinkedList<>();
+      args.add("--instance-name");
+      args.add(config.getInstanceName());
+      args.add("--user");
+      args.add(config.getRootUserName());
+      args.add("--clear-instance-name");
+
+      // If we aren't using SASL, add in the root password
+      final String saslEnabled =
+          config.getSiteConfig().get(Property.INSTANCE_RPC_SASL_ENABLED.getKey());
+      if (saslEnabled == null || !Boolean.parseBoolean(saslEnabled)) {
+        args.add("--password");
+        args.add(config.getRootPassword());
+      }
+
+      log.warn("Initializing ZooKeeper");
+      Process initProcess = exec(Initialize.class, args.toArray(new String[0])).getProcess();
+      int ret = initProcess.waitFor();
+      if (ret != 0) {
+        throw new IllegalStateException("Initialize process returned " + ret
+            + ". Check the logs in " + config.getLogDir() + " for errors.");
+      }
+      initialized = true;
+    } else {
+      log.warn("Not initializing ZooKeeper, already initialized");
     }
 
     log.info("Starting MAC against instance {} and zookeeper(s) {}.", config.getInstanceName(),
         config.getZooKeepers());
 
+    try {
+      // fail fast before starting servers - they'll fail to start if this node exists already
+      if (getServerContext().getZooSession().asReader().exists(Constants.ZPREPARE_FOR_UPGRADE)) {
+        throw new IllegalStateException("Cannot start, instance is prepared for upgrade: "
+            + Constants.ZPREPARE_FOR_UPGRADE + " exists");
+      }
+      SetGoalState.setGoalState(getServerContext(), ManagerGoalState.NORMAL);
+    } catch (KeeperException e) {
+      throw new IllegalStateException("Could not set manager goal state", e);
+    }
+
     control.start(ServerType.TABLET_SERVER);
     control.start(ServerType.SCAN_SERVER);
-
-    int ret = 0;
-    for (int i = 0; i < 5; i++) {
-      ret = exec(Main.class, SetGoalState.class.getName(), ManagerGoalState.NORMAL.toString())
-          .getProcess().waitFor();
-      if (ret == 0) {
-        break;
-      }
-      sleepUninterruptibly(1, TimeUnit.SECONDS);
-    }
-    if (ret != 0) {
-      throw new IllegalStateException("Could not set manager goal state, process returned " + ret
-          + ". Check the logs in " + config.getLogDir() + " for errors.");
-    }
-
     control.start(ServerType.MANAGER);
     control.start(ServerType.GARBAGE_COLLECTOR);
 
@@ -869,7 +845,9 @@ public class MiniAccumuloClusterImpl implements AccumuloCluster {
           .getTabletServer(ResourceGroupPredicate.ANY, AddressSelector.all(), true);
       tsActualCount = tservers.size();
       log.info(tsActualCount + " of " + tsExpectedCount + " tablet servers present in ZooKeeper");
-      Thread.sleep(500);
+      if (tsActualCount < tsExpectedCount) {
+        Thread.sleep(500);
+      }
     }
 
     int ssActualCount = 0;
@@ -878,7 +856,9 @@ public class MiniAccumuloClusterImpl implements AccumuloCluster {
           .getScanServer(ResourceGroupPredicate.ANY, AddressSelector.all(), true);
       ssActualCount = tservers.size();
       log.info(ssActualCount + " of " + ssExpectedCount + " scan servers present in ZooKeeper");
-      Thread.sleep(500);
+      if (ssActualCount < ssExpectedCount) {
+        Thread.sleep(500);
+      }
     }
 
     int ecActualCount = 0;
@@ -887,7 +867,9 @@ public class MiniAccumuloClusterImpl implements AccumuloCluster {
           .getCompactor(ResourceGroupPredicate.ANY, AddressSelector.all(), true);
       ecActualCount = compactors.size();
       log.info(ecActualCount + " of " + ecExpectedCount + " compactors present in ZooKeeper");
-      Thread.sleep(500);
+      if (ecActualCount < ecExpectedCount) {
+        Thread.sleep(500);
+      }
     }
 
     while (context.getServerPaths().getManager(true) == null) {
@@ -927,7 +909,7 @@ public class MiniAccumuloClusterImpl implements AccumuloCluster {
       switch (type) {
         case COMPACTOR:
           result.put(type, references(control.compactorProcesses.values().stream()
-              .flatMap(List::stream).collect(Collectors.toList()).toArray(new Process[0])));
+              .flatMap(List::stream).toList().toArray(new Process[0])));
           break;
         case GARBAGE_COLLECTOR:
           if (control.gcProcess != null) {
@@ -1139,39 +1121,27 @@ public class MiniAccumuloClusterImpl implements AccumuloCluster {
     return executor;
   }
 
+  /**
+   * Stops the processes in parallel. The given timeout is the total wait for all given processes.
+   */
   public void stopProcessesWithTimeout(final ServerType type, final List<Process> procs,
-      final long timeout, final TimeUnit unit) {
+      final Duration timeout) {
 
-    final List<Future<Integer>> futures = new ArrayList<>();
-    for (Process proc : procs) {
-      futures.add(executor.submit(() -> {
-        proc.destroy();
-        proc.waitFor(timeout, unit);
-        return proc.exitValue();
-      }));
-    }
+    // signal all first so they stop in parallel
+    procs.forEach(Process::destroy);
 
-    while (!futures.isEmpty()) {
-      futures.removeIf(f -> {
-        if (f.isDone()) {
-          try {
-            f.get();
-          } catch (ExecutionException | InterruptedException e) {
-            if (e instanceof InterruptedException) {
-              Thread.currentThread().interrupt();
-            }
-            log.warn("{} did not fully stop after {} seconds", type, unit.toSeconds(timeout), e);
-          }
-          return true;
+    final CountDownTimer timer = CountDownTimer.startNew(timeout);
+    try {
+      for (Process proc : procs) {
+        boolean stopped = proc.waitFor(timer.timeLeft(TimeUnit.NANOSECONDS), TimeUnit.NANOSECONDS);
+        if (!stopped) {
+          log.warn("{} (pid {}) did not fully stop after {} seconds", type, proc.pid(),
+              timeout.toSeconds());
         }
-        return false;
-      });
-      try {
-        Thread.sleep(250);
-      } catch (InterruptedException e) {
-        log.warn("Interrupted while trying to stop " + type + " processes.");
-        Thread.currentThread().interrupt();
       }
+    } catch (InterruptedException e) {
+      log.warn("Interrupted while trying to stop {} processes.", type);
+      Thread.currentThread().interrupt();
     }
   }
 

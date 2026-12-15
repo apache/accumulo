@@ -29,9 +29,12 @@ import org.apache.accumulo.shell.Shell;
 import org.apache.accumulo.shell.Shell.Command;
 import org.apache.accumulo.shell.Token;
 import org.apache.commons.cli.CommandLine;
+import org.apache.commons.cli.Option;
 import org.apache.commons.cli.Options;
 
 public class ImportDirectoryCommand extends Command {
+
+  private static final char IN_PLACE_OPT = 'p';
 
   @Override
   public String description() {
@@ -40,7 +43,7 @@ public class ImportDirectoryCommand extends Command {
         + " table if the -t option is not provided. The boolean argument determines if accumulo"
         + " sets the time. If the -i ignore option is supplied then no exception will be thrown"
         + " when attempting to import files from an empty source directory. An info log message"
-        + " will be displayed indicating the source directory is empty, but no error is thrown.\n"
+        + " will be displayed indicating the source directory is empty, but no error is thrown."
         + " Bulk import only takes 2 arguments:  <directory> true|false";
   }
 
@@ -56,7 +59,8 @@ public class ImportDirectoryCommand extends Command {
     boolean setTime = Boolean.parseBoolean(cl.getArgs()[1]);
     int status = 0;
     shellState.getAccumuloClient().tableOperations().importDirectory(dir).to(tableName)
-        .tableTime(setTime).ignoreEmptyDir(ignore).load();
+        .tableTime(setTime).ignoreEmptyDir(ignore).useFilesInPlace(cl.hasOption(IN_PLACE_OPT))
+        .load();
     return status;
   }
 
@@ -75,6 +79,11 @@ public class ImportDirectoryCommand extends Command {
     final Options opts = super.getOptions();
     opts.addOption(OptUtil.tableOpt("name of the table to import files into"));
     opts.addOption(OptUtil.ignoreEmptyDirOpt("ignore empty bulk import source directory"));
+
+    final Option inPlaceOpt =
+        new Option(IN_PLACE_OPT + "", "in-place", false, "import files in place avoiding move");
+    inPlaceOpt.setRequired(false);
+    opts.addOption(inPlaceOpt);
     return opts;
   }
 
@@ -83,5 +92,4 @@ public class ImportDirectoryCommand extends Command {
       final Map<CompletionSet,Set<String>> completionSet) {
     registerCompletionForTables(root, completionSet);
   }
-
 }

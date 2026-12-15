@@ -31,16 +31,11 @@ import org.apache.accumulo.core.cli.ServerOpts;
 import org.apache.accumulo.core.compaction.thrift.TCompactionState;
 import org.apache.accumulo.core.compaction.thrift.TCompactionStatusUpdate;
 import org.apache.accumulo.core.dataImpl.KeyExtent;
-import org.apache.accumulo.core.metadata.ReferencedTabletFile;
-import org.apache.accumulo.core.metadata.schema.ExternalCompactionId;
-import org.apache.accumulo.core.metadata.schema.TabletMetadata;
-import org.apache.accumulo.core.metadata.schema.TabletMetadata.ColumnType;
 import org.apache.accumulo.core.tabletserver.thrift.TExternalCompactionJob;
 import org.apache.accumulo.core.util.UtilWaitThread;
 import org.apache.accumulo.server.compaction.FileCompactor;
 import org.apache.accumulo.server.compaction.FileCompactor.CompactionCanceledException;
-import org.apache.accumulo.server.compaction.RetryableThriftCall.RetriesExceededException;
-import org.apache.accumulo.server.tablets.TabletNameGenerator;
+import org.apache.hadoop.fs.Path;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -86,13 +81,9 @@ public class ExternalDoNothingCompactor extends Compactor {
           LOG.info("Starting up compaction runnable for job: {}", job);
 
           // Create tmp output file
-          final TabletMetadata tm = getContext().getAmple()
-              .readTablet(KeyExtent.fromThrift(job.getExtent()), ColumnType.DIR);
-          ReferencedTabletFile newFile = TabletNameGenerator.getNextDataFilenameForMajc(
-              job.isPropagateDeletes(), getContext(), tm.getExtent(), tm.getDirName(), (dir) -> {},
-              ExternalCompactionId.from(job.getExternalCompactionId()));
-          LOG.info("Creating tmp file: {}", newFile.getPath());
-          getContext().getVolumeManager().createNewFile(newFile.getPath());
+          Path newFile = new Path(job.getOutputFile());
+          LOG.info("Creating tmp file: {}", newFile);
+          getContext().getVolumeManager().createNewFile(newFile);
 
           LOG.info("Starting compactor");
           started.countDown();
@@ -115,7 +106,7 @@ public class ExternalDoNothingCompactor extends Compactor {
       }
 
       @Override
-      public void initialize() throws RetriesExceededException {
+      public void initialize() {
         TCompactionStatusUpdate update = new TCompactionStatusUpdate(TCompactionState.STARTED,
             "Compaction started", -1, -1, -1, getCompactionAge().toNanos());
         updateCompactionState(job, update);

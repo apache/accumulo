@@ -19,6 +19,7 @@
 package org.apache.accumulo.core.clientImpl;
 
 import static com.google.common.base.Preconditions.checkArgument;
+import static org.apache.accumulo.core.conf.ClientProperty.RPC_SERVER_QUERY_MAX_THREADS;
 import static org.apache.accumulo.core.rpc.ThriftUtil.createClient;
 import static org.apache.accumulo.core.rpc.ThriftUtil.createTransport;
 import static org.apache.accumulo.core.rpc.ThriftUtil.getClient;
@@ -410,7 +411,8 @@ public class InstanceOperationsImpl implements InstanceOperations {
     } else if (servers.size() == 1) {
       executorService = MoreExecutors.newDirectExecutorService();
     } else {
-      int numThreads = Math.max(4, Math.min((servers.size()) / 10, 256));
+      int numThreads = Math.max(4, Math.min((servers.size()) / 10,
+          RPC_SERVER_QUERY_MAX_THREADS.getThreads(context.properties())));
       executorService =
           context.threadPools().getPoolBuilder(pool).numCoreThreads(numThreads).build();
     }

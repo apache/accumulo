@@ -117,6 +117,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
 import com.google.common.collect.Sets;
+import com.google.common.net.HostAndPort;
 
 public class AmpleConditionalWriterIT extends SharedMiniClusterBase {
 
@@ -471,9 +472,9 @@ public class AmpleConditionalWriterIT extends SharedMiniClusterBase {
     var context = getCluster().getServerContext();
 
     // Test adding a WAL to a tablet and verifying its presence
-    String walFilePath =
-        java.nio.file.Path.of("tserver+8080", UUID.randomUUID().toString()).toString();
-    final LogEntry originalLogEntry = LogEntry.fromPath(walFilePath);
+    final LogEntry originalLogEntry =
+        LogEntry.forServer(getCluster().getConfig().getAccumuloDir().toPath().toUri().toString(),
+            HostAndPort.fromParts("tserver", 8080));
     // create a tablet metadata with no write ahead logs
     var tmEmptySet = TabletMetadata.builder(e1).build(LOGS);
     // tablet should not have any logs to start with so requireSame with the empty logs should pass
@@ -489,9 +490,9 @@ public class AmpleConditionalWriterIT extends SharedMiniClusterBase {
         "The original LogEntry should be present.");
 
     // Test adding another WAL and verifying the update
-    String walFilePath2 =
-        java.nio.file.Path.of("tserver+8080", UUID.randomUUID().toString()).toString();
-    LogEntry newLogEntry = LogEntry.fromPath(walFilePath2);
+    LogEntry newLogEntry =
+        LogEntry.forServer(getCluster().getConfig().getAccumuloDir().toPath().toUri().toString(),
+            HostAndPort.fromParts("tserver", 8080));
     try (var ctmi = context.getAmple().conditionallyMutateTablets()) {
       ctmi.mutateTablet(e1).requireAbsentOperation().putWal(newLogEntry).submit(tm -> false);
       assertEquals(Status.ACCEPTED, ctmi.process().get(e1).getStatus());
@@ -502,10 +503,9 @@ public class AmpleConditionalWriterIT extends SharedMiniClusterBase {
     HashSet<LogEntry> actualLogs = new HashSet<>(context.getAmple().readTablet(e1).getLogs());
     assertEquals(expectedLogs, actualLogs, "Both original and new LogEntry should be present.");
 
-    String walFilePath3 =
-        java.nio.file.Path.of("tserver+8080", UUID.randomUUID().toString()).toString();
-    LogEntry otherLogEntry = LogEntry.fromPath(walFilePath3);
-
+    LogEntry otherLogEntry =
+        LogEntry.forServer(getCluster().getConfig().getAccumuloDir().toPath().toUri().toString(),
+            HostAndPort.fromParts("tserver", 8080));
     // create a powerset to ensure all possible subsets fail when using requireSame except the
     // expected current state
     Set<LogEntry> allLogs = Set.of(originalLogEntry, newLogEntry, otherLogEntry);
@@ -1234,9 +1234,9 @@ public class AmpleConditionalWriterIT extends SharedMiniClusterBase {
           "Initially, all tablets should be present");
 
       String server = "server1+8555";
-
-      String walFilePath = java.nio.file.Path.of(server, UUID.randomUUID().toString()).toString();
-      LogEntry wal = LogEntry.fromPath(walFilePath);
+      LogEntry wal =
+          LogEntry.forServer(getCluster().getConfig().getAccumuloDir().toPath().toUri().toString(),
+              HostAndPort.fromParts("server1", 8555));
 
       // add wal compact and flush ID to these tablets
       final Set<KeyExtent> tabletsWithWalCompactFlush = Set.of(e1, e2, e3);
@@ -1338,9 +1338,9 @@ public class AmpleConditionalWriterIT extends SharedMiniClusterBase {
           "Initially, all tablets should be present");
 
       // add a wal to e2
-      var walFilePath =
-          java.nio.file.Path.of("tserver+8080", UUID.randomUUID().toString()).toString();
-      var wal = LogEntry.fromPath(walFilePath);
+      var wal =
+          LogEntry.forServer(getCluster().getConfig().getAccumuloDir().toPath().toUri().toString(),
+              HostAndPort.fromParts("tserver", 8080));
       try (var ctmi = context.getAmple().conditionallyMutateTablets()) {
         ctmi.mutateTablet(e2).requireAbsentOperation().putWal(wal).submit(tabletMetadata -> false);
         assertEquals(Status.ACCEPTED, ctmi.process().get(e2).getStatus());
@@ -1350,8 +1350,9 @@ public class AmpleConditionalWriterIT extends SharedMiniClusterBase {
       testFilterApplied(context, filter, Set.of(e2), "Only tablets with wals should be returned");
 
       // add wal to tablet e4
-      walFilePath = java.nio.file.Path.of("tserver+8080", UUID.randomUUID().toString()).toString();
-      wal = LogEntry.fromPath(walFilePath);
+      wal =
+          LogEntry.forServer(getCluster().getConfig().getAccumuloDir().toPath().toUri().toString(),
+              HostAndPort.fromParts("tserver", 8080));
       try (var ctmi = context.getAmple().conditionallyMutateTablets()) {
         ctmi.mutateTablet(e4).requireAbsentOperation().putWal(wal).submit(tabletMetadata -> false);
         assertEquals(Status.ACCEPTED, ctmi.process().get(e4).getStatus());
@@ -1568,7 +1569,8 @@ public class AmpleConditionalWriterIT extends SharedMiniClusterBase {
 
     var tabletMeta1 = TabletMetadata.builder(e1).build(UNSPLITTABLE);
     // require the UNSPLITTABLE column to be absent when it is absent
-    var usm1 = UnSplittableMetadata.toUnSplittable(e1, 1000, 100000, 32, Set.of());
+    var usm1 = UnSplittableMetadata.toUnSplittable(e1, 1000, 100000, 32, Set.of(),
+        UnSplittableMetadata.Reason.NO_SPLIT_POINTS);
 
     try (var ctmi = context.getAmple().conditionallyMutateTablets()) {
       ctmi.mutateTablet(e1).requireAbsentOperation().requireSame(tabletMeta1, UNSPLITTABLE)
@@ -1576,7 +1578,7 @@ public class AmpleConditionalWriterIT extends SharedMiniClusterBase {
       assertEquals(Status.ACCEPTED, ctmi.process().get(e1).getStatus());
     }
     var tabletMeta2 = context.getAmple().readTablet(e1);
-    assertEquals(usm1.toBase64(), tabletMeta2.getUnSplittable().toBase64());
+    assertEquals(usm1.toValue(), tabletMeta2.getUnSplittable().toValue());
 
     // require the UNSPLITTABLE column to be absent when it is not absent
     try (var ctmi = context.getAmple().conditionallyMutateTablets()) {
@@ -1584,9 +1586,10 @@ public class AmpleConditionalWriterIT extends SharedMiniClusterBase {
           .deleteUnSplittable().submit(tm -> false);
       assertEquals(Status.REJECTED, ctmi.process().get(e1).getStatus());
     }
-    assertEquals(usm1.toBase64(), context.getAmple().readTablet(e1).getUnSplittable().toBase64());
+    assertEquals(usm1.toValue(), context.getAmple().readTablet(e1).getUnSplittable().toValue());
 
-    var usm2 = UnSplittableMetadata.toUnSplittable(e1, 1001, 100001, 33, Set.of());
+    var usm2 = UnSplittableMetadata.toUnSplittable(e1, 1001, 100001, 33, Set.of(),
+        UnSplittableMetadata.Reason.NO_SPLIT_POINTS);
     var tabletMeta3 = TabletMetadata.builder(e1).setUnSplittable(usm2).build(UNSPLITTABLE);
     // require the UNSPLITTABLE column to be usm2 when it is actually usm1
     try (var ctmi = context.getAmple().conditionallyMutateTablets()) {
@@ -1594,7 +1597,7 @@ public class AmpleConditionalWriterIT extends SharedMiniClusterBase {
           .deleteUnSplittable().submit(tm -> false);
       assertEquals(Status.REJECTED, ctmi.process().get(e1).getStatus());
     }
-    assertEquals(usm1.toBase64(), context.getAmple().readTablet(e1).getUnSplittable().toBase64());
+    assertEquals(usm1.toValue(), context.getAmple().readTablet(e1).getUnSplittable().toValue());
 
     // require the UNSPLITTABLE column to be usm1 when it is actually usm1
     try (var ctmi = context.getAmple().conditionallyMutateTablets()) {
