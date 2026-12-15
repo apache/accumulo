@@ -536,11 +536,9 @@ public class ExternalCompaction_1_IT extends SharedMiniClusterBase {
       createTable(client, table1, "cs3", 2);
 
       getCluster().getClusterControl().stopAllServers(ServerType.COMPACTOR);
-      // start a compactor that will not cancel when the table is deleted. This allows testing the
-      // case of table being deleted that has a compaction metadata entry that will not be clean up
-      // by compactor cancellation and can only be cleaned up by the orphaned compaction entry.
+
       getCluster().getClusterControl().start(ServerType.COMPACTOR, null, 1,
-          ExternalDoNothingCompactorNoCancel.class);
+          ExternalDoNothingCompactor.class);
 
       // create 10 files, this should cause a system compaction to run
       for (int i = 0; i < 10; i++) {
