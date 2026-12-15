@@ -237,8 +237,11 @@ public class Compactor extends AbstractServer implements MetricsProducer, Compac
 
   @VisibleForTesting
   protected Compactor(ServerOpts opts, String[] args) {
-    super(ServerId.Type.COMPACTOR, opts, (siteConfig, rg) -> new ServerContext(siteConfig, rg,
-        Set.of(Constants.ZUSERS, Constants.ZMANAGER_ASSIGNMENTS)), args);
+    super(ServerId.Type.COMPACTOR, opts,
+        (siteConfig,
+            rg) -> new ServerContext(siteConfig, rg, Set.of(Constants.ZUSERS,
+                Constants.ZMANAGER_ASSIGNMENTS, Constants.ZNAMESPACES, Constants.ZRESOURCEGROUPS)),
+        args);
   }
 
   @Override

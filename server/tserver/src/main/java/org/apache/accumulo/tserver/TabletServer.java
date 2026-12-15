@@ -88,6 +88,7 @@ import org.apache.accumulo.core.manager.thrift.Compacting;
 import org.apache.accumulo.core.manager.thrift.ManagerClientService;
 import org.apache.accumulo.core.manager.thrift.TableInfo;
 import org.apache.accumulo.core.manager.thrift.TabletServerStatus;
+import org.apache.accumulo.core.metadata.RootTable;
 import org.apache.accumulo.core.metadata.SystemTables;
 import org.apache.accumulo.core.metadata.TServerInstance;
 import org.apache.accumulo.core.metadata.schema.Ample;
@@ -214,10 +215,12 @@ public class TabletServer extends AbstractServer implements TabletHostingServer 
   private final ServerContext context;
 
   public static void main(String[] args) throws Exception {
-    AbstractServer.startServer(
-        new TabletServer(new ServerOpts(), (siteConfig, rg) -> new ServerContext(siteConfig, rg,
-            Set.of(Constants.ZUSERS, Constants.ZTABLES, Constants.ZTSERVERS)), args),
-        log);
+    AbstractServer.startServer(new TabletServer(new ServerOpts(),
+        (siteConfig, rg) -> new ServerContext(siteConfig, rg,
+            Set.of(Constants.ZUSERS, Constants.ZTABLES, Constants.ZTSERVERS,
+                Constants.ZRESOURCEGROUPS, Constants.ZMANAGER_LOCK, Constants.ZNAMESPACES,
+                Constants.ZMANAGER_ASSISTANT_LOCK, RootTable.ZROOT_TABLET)),
+        args), log);
   }
 
   protected TabletServer(ServerOpts opts,

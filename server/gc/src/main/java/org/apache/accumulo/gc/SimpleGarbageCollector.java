@@ -46,6 +46,7 @@ import org.apache.accumulo.core.lock.ServiceLock;
 import org.apache.accumulo.core.lock.ServiceLockData;
 import org.apache.accumulo.core.lock.ServiceLockData.ThriftService;
 import org.apache.accumulo.core.lock.ServiceLockSupport.HAServiceLockWatcher;
+import org.apache.accumulo.core.metadata.RootTable;
 import org.apache.accumulo.core.metadata.SystemTables;
 import org.apache.accumulo.core.metadata.schema.Ample.DataLevel;
 import org.apache.accumulo.core.metrics.MetricsInfo;
@@ -91,7 +92,11 @@ public class SimpleGarbageCollector extends AbstractServer {
 
   protected SimpleGarbageCollector(ServerOpts opts, String[] args) {
     super(Type.GARBAGE_COLLECTOR, opts,
-        (siteConfig, rg) -> new ServerContext(siteConfig, rg, Set.of(Constants.ZUSERS)), args);
+        (siteConfig, rg) -> new ServerContext(siteConfig, rg,
+            Set.of(Constants.ZUSERS, Constants.ZNAMESPACES, Constants.ZCOMPACTORS,
+                Constants.ZMANAGER_LOCK, Constants.ZTSERVERS, Constants.ZTABLES,
+                RootTable.ZROOT_TABLET)),
+        args);
 
     final AccumuloConfiguration conf = getConfiguration();
 
