@@ -29,6 +29,7 @@ public class MemoryLimiter {
   private final AtomicReference<RuntimeException> error = new AtomicReference<>(null);
 
   public MemoryLimiter(long memoryLimit) {
+    Preconditions.checkArgument(memoryLimit > 0, "Illegal limit %s", memoryLimit);
     this.memoryLimit = memoryLimit;
   }
 

@@ -97,6 +97,8 @@ public class MemoryLimiterTest {
     assertThrows(IllegalArgumentException.class, () -> memoryLimiter.useMemory(0, () -> {}));
     assertThrows(IllegalArgumentException.class, () -> memoryLimiter.returnMemory(-5));
     assertThrows(IllegalArgumentException.class, () -> memoryLimiter.returnMemory(0));
+    assertThrows(IllegalArgumentException.class, () -> new MemoryLimiter(-5));
+    assertThrows(IllegalArgumentException.class, () -> new MemoryLimiter(0));
     assertEquals(0, memoryLimiter.memoryUsed());
   }
 
