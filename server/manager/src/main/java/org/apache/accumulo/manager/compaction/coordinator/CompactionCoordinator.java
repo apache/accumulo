@@ -506,6 +506,9 @@ public class CompactionCoordinator
 
           var result = tabletsMutator.process().get(extent);
 
+          LOG.trace("Reserve compaction job result {} {} {} {}", result.getStatus(), extent,
+              externalCompactionId, ecm);
+
           if (result.getStatus() == Ample.ConditionalResult.Status.ACCEPTED) {
             return ecm;
           } else {
