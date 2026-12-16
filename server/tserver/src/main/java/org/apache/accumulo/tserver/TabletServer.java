@@ -215,11 +215,12 @@ public class TabletServer extends AbstractServer implements TabletHostingServer 
   private final ServerContext context;
 
   public static void main(String[] args) throws Exception {
+    // Metadata mutations from MiniAccumuloCluster can carry a lock under ZMINI_LOCK.
     AbstractServer.startServer(new TabletServer(new ServerOpts(),
         (siteConfig, rg) -> new ServerContext(siteConfig, rg,
             Set.of(Constants.ZUSERS, Constants.ZTABLES, Constants.ZTSERVERS,
                 Constants.ZRESOURCEGROUPS, Constants.ZMANAGER_LOCK, Constants.ZNAMESPACES,
-                Constants.ZMANAGER_ASSISTANT_LOCK, RootTable.ZROOT_TABLET)),
+                Constants.ZMANAGER_ASSISTANT_LOCK, RootTable.ZROOT_TABLET, Constants.ZMINI_LOCK)),
         args), log);
   }
 

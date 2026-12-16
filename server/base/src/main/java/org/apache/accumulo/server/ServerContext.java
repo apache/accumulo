@@ -96,6 +96,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.google.common.base.Preconditions;
+import com.google.common.collect.ImmutableSet;
 
 /**
  * Provides a server context for Accumulo server components that operate with the system credentials
@@ -103,6 +104,14 @@ import com.google.common.base.Preconditions;
  */
 public class ServerContext extends ClientContext {
   private static final Logger log = LoggerFactory.getLogger(ServerContext.class);
+
+  // Tools and test fixtures use a broader set than individual server processes.
+  private static final Set<
+      String> DEFAULT_ZOO_CACHE_WATCHER_PATHS =
+          ImmutableSet.<String>builder().addAll(createPersistentWatcherPaths())
+              .add(Constants.ZUSERS, Constants.ZMINI_LOCK, Constants.ZTEST_LOCK,
+                  Constants.ZADMIN_LOCK, Constants.ZRECOVERY, Constants.ZMANAGER_ASSIGNMENTS)
+              .build();
 
   private final ServerInfo info;
   private final ServerDirs serverDirs;
@@ -146,7 +155,7 @@ public class ServerContext extends ClientContext {
   }
 
   private ServerContext(ServerInfo info, ResourceGroupId rgid) {
-    this(info, rgid, createPersistentWatcherPaths());
+    this(info, rgid, DEFAULT_ZOO_CACHE_WATCHER_PATHS);
   }
 
   private ServerContext(ServerInfo info, ResourceGroupId rgid, Set<String> zooCacheWatcherPaths) {

@@ -100,6 +100,7 @@ import org.apache.accumulo.core.lock.ServiceLockSupport;
 import org.apache.accumulo.core.lock.ServiceLockSupport.ServiceLockWatcher;
 import org.apache.accumulo.core.manager.state.tables.TableState;
 import org.apache.accumulo.core.metadata.ReferencedTabletFile;
+import org.apache.accumulo.core.metadata.RootTable;
 import org.apache.accumulo.core.metadata.StoredTabletFile;
 import org.apache.accumulo.core.metadata.schema.DataFileValue;
 import org.apache.accumulo.core.metadata.schema.ExternalCompactionId;
@@ -238,9 +239,9 @@ public class Compactor extends AbstractServer implements MetricsProducer, Compac
   @VisibleForTesting
   protected Compactor(ServerOpts opts, String[] args) {
     super(ServerId.Type.COMPACTOR, opts,
-        (siteConfig,
-            rg) -> new ServerContext(siteConfig, rg, Set.of(Constants.ZUSERS,
-                Constants.ZMANAGER_ASSIGNMENTS, Constants.ZNAMESPACES, Constants.ZRESOURCEGROUPS)),
+        (siteConfig, rg) -> new ServerContext(siteConfig, rg,
+            Set.of(Constants.ZUSERS, Constants.ZMANAGER_COORDINATOR, Constants.ZNAMESPACES,
+                Constants.ZRESOURCEGROUPS, Constants.ZTABLES, RootTable.ZROOT_TABLET)),
         args);
   }
 

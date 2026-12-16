@@ -25,6 +25,7 @@ import java.net.InetAddress;
 import java.net.URI;
 import java.net.UnknownHostException;
 import java.util.Arrays;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
@@ -42,6 +43,7 @@ import org.apache.accumulo.core.lock.ServiceLock;
 import org.apache.accumulo.core.lock.ServiceLockData;
 import org.apache.accumulo.core.lock.ServiceLockData.ThriftService;
 import org.apache.accumulo.core.lock.ServiceLockSupport.HAServiceLockWatcher;
+import org.apache.accumulo.core.metadata.RootTable;
 import org.apache.accumulo.core.metrics.MetricsInfo;
 import org.apache.accumulo.core.util.threads.Threads;
 import org.apache.accumulo.monitor.next.InformationFetcher;
@@ -78,7 +80,13 @@ public class Monitor extends AbstractServer implements Connection.Listener {
   }
 
   Monitor(ServerOpts opts, String[] args) {
-    super(ServerId.Type.MONITOR, opts, ServerContext::new, args);
+    super(ServerId.Type.MONITOR, opts,
+        (siteConfig, rg) -> new ServerContext(siteConfig, rg,
+            Set.of(Constants.ZNAMESPACES, Constants.ZTABLES, RootTable.ZROOT_TABLET,
+                Constants.ZRESOURCEGROUPS, Constants.ZCOMPACTORS, Constants.ZGC_LOCK,
+                Constants.ZSSERVERS, Constants.ZTSERVERS, Constants.ZMANAGER_LOCK,
+                Constants.ZMANAGER_ASSISTANT_LOCK, Constants.ZMANAGER_COORDINATOR)),
+        args);
     this.connStats = new ConnectionStatistics();
     this.fetcher = new InformationFetcher(getContext(), connStats::getConnections);
   }

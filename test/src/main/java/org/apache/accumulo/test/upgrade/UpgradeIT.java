@@ -81,7 +81,7 @@ public class UpgradeIT extends AccumuloClusterHarness {
   private static class TestManager extends Manager {
 
     protected TestManager(String[] args) throws IOException {
-      super(new ServerOpts(), (conf, rgid) -> new ServerContext(conf), args);
+      super(new ServerOpts(), args);
     }
 
     @Override
