@@ -24,9 +24,9 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.SortedSet;
 import java.util.TreeSet;
+import java.util.UUID;
 
 import org.apache.accumulo.core.metadata.UnreferencedTabletFile;
-import org.apache.accumulo.core.tabletserver.log.LogEntry;
 import org.apache.accumulo.server.fs.VolumeManager;
 import org.apache.accumulo.server.log.SortedLogState;
 import org.apache.accumulo.server.manager.recovery.RecoveryPath;
@@ -41,21 +41,21 @@ import org.apache.hadoop.fs.Path;
 public class ResolvedSortedLog {
 
   private final SortedSet<UnreferencedTabletFile> children;
-  private final LogEntry origin;
+  private final UUID walId;
   private final Path sortedLogDir;
 
-  private ResolvedSortedLog(LogEntry origin, Path sortedLogDir,
+  private ResolvedSortedLog(UUID walId, Path sortedLogDir,
       SortedSet<UnreferencedTabletFile> children) {
-    this.origin = origin;
+    this.walId = walId;
     this.sortedLogDir = sortedLogDir;
     this.children = Collections.unmodifiableSortedSet(children);
   }
 
   /**
-   * @return the unsorted walog path from which this was created.
+   * @return the unsorted walog UUID from which this was created.
    */
-  public LogEntry getOrigin() {
-    return origin;
+  public UUID getWalId() {
+    return walId;
   }
 
   /**
@@ -81,14 +81,14 @@ public class ResolvedSortedLog {
   /**
    * Resolves a WAL using the configured recovery directories for rendezvous-based placement.
    */
-  public static ResolvedSortedLog resolve(LogEntry logEntry, VolumeManager fs,
+  public static ResolvedSortedLog resolve(UUID walId, VolumeManager fs,
       Collection<String> recoveryDirectories) throws IOException {
 
-    return resolve(logEntry, RecoveryPath.getRecoveryPath(logEntry, recoveryDirectories), fs);
+    return resolve(walId, RecoveryPath.getRecoveryPath(walId, recoveryDirectories), fs);
   }
 
   /** Read a sorted recovery directory whose path is already known. */
-  public static ResolvedSortedLog resolve(LogEntry logEntry, Path sortedLogPath, VolumeManager fs)
+  public static ResolvedSortedLog resolve(UUID walId, Path sortedLogPath, VolumeManager fs)
       throws IOException {
     boolean foundFinish = false;
     // Path::getName compares the last component of each Path value. In this case, the last
@@ -114,9 +114,9 @@ public class ResolvedSortedLog {
     }
     if (!foundFinish) {
       throw new IOException("Sort '" + SortedLogState.FINISHED.getMarker() + "' flag not found in "
-          + sortedLogPath + " for walog " + logEntry.getReference());
+          + sortedLogPath + " for walog " + walId);
     }
 
-    return new ResolvedSortedLog(logEntry, sortedLogPath, logFiles);
+    return new ResolvedSortedLog(walId, sortedLogPath, logFiles);
   }
 }

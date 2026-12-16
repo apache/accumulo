@@ -48,7 +48,6 @@ import org.apache.accumulo.core.util.Pair;
 import org.apache.accumulo.server.ServerContext;
 import org.apache.accumulo.server.fs.VolumeManager;
 import org.apache.accumulo.server.fs.VolumeManagerImpl;
-import org.apache.accumulo.server.log.DfsWalProvider;
 import org.apache.accumulo.server.log.SortedLogState;
 import org.apache.accumulo.tserver.TabletServer;
 import org.apache.accumulo.tserver.WithTestNames;
@@ -179,14 +178,14 @@ public class RecoveryLogsIteratorTest extends WithTestNames {
 
   @Test
   public void testSingleFile() throws IOException {
+    UUID uuid = UUID.randomUUID();
     String destPath = "file://" + workDir + "/" + VolumeManager.FileType.WAL.getDirectory()
-        + "/localhost+9997/" + UUID.randomUUID();
+        + "/localhost+9997/" + uuid;
     fs.create(new Path(destPath));
 
     assertThrows(IOException.class,
         () -> new RecoveryLogsIterator(context,
-            Collections.singletonList(ResolvedSortedLog
-                .resolve(DfsWalProvider.fromPath(new Path(destPath)), new Path(destPath), fs)),
+            Collections.singletonList(ResolvedSortedLog.resolve(uuid, new Path(destPath), fs)),
             null, null, false),
         "Finish marker should not be found for a single file.");
   }
@@ -249,8 +248,6 @@ public class RecoveryLogsIteratorTest extends WithTestNames {
 
     for (Entry<String,KeyValue[]> entry : logs.entrySet()) {
       var uuid = UUID.randomUUID();
-      String origPath = "file://" + workDir + "/" + entry.getKey() + "/"
-          + VolumeManager.FileType.WAL.getDirectory() + "/localhost+9997/" + uuid;
       String destPath = "file://" + workDir + "/" + entry.getKey() + "/"
           + VolumeManager.FileType.RECOVERY.getDirectory() + "/" + uuid;
 
@@ -267,8 +264,7 @@ public class RecoveryLogsIteratorTest extends WithTestNames {
         ns.create(SortedLogState.getFinishedMarkerPath(destPath));
       }
 
-      var rsl = ResolvedSortedLog.resolve(DfsWalProvider.fromPath(new Path(origPath)),
-          new Path(destPath), fs);
+      var rsl = ResolvedSortedLog.resolve(uuid, new Path(destPath), fs);
       dirs.add(rsl);
     }
   }

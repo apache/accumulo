@@ -69,7 +69,6 @@ import org.apache.accumulo.server.ServerContext;
 import org.apache.accumulo.server.data.ServerMutation;
 import org.apache.accumulo.server.fs.VolumeManager;
 import org.apache.accumulo.server.fs.VolumeManagerImpl;
-import org.apache.accumulo.server.log.DfsWalProvider;
 import org.apache.accumulo.server.log.SortedLogState;
 import org.apache.accumulo.tserver.TabletServer;
 import org.apache.accumulo.tserver.WithTestNames;
@@ -211,8 +210,6 @@ public class SortedLogRecoveryTest extends WithTestNames {
       ArrayList<ResolvedSortedLog> dirs = new ArrayList<>();
       for (Entry<String,KeyValue[]> entry : logs.entrySet()) {
         var uuid = UUID.randomUUID();
-        String origPath = "file://" + workdir + "/" + entry.getKey() + "/"
-            + VolumeManager.FileType.WAL.getDirectory() + "/localhost+9997/" + uuid;
         String destPath = "file://" + workdir + "/" + entry.getKey() + "/"
             + VolumeManager.FileType.RECOVERY.getDirectory() + "/" + uuid;
         FileSystem ns = fs.getFileSystemByPath(new Path(destPath));
@@ -229,8 +226,7 @@ public class SortedLogRecoveryTest extends WithTestNames {
         logSorter.writeBuffer(destPath, buffer, parts);
 
         ns.create(SortedLogState.getFinishedMarkerPath(destPath)).close();
-        dirs.add(ResolvedSortedLog.resolve(DfsWalProvider.fromPath(new Path(origPath)),
-            new Path(destPath), fs));
+        dirs.add(ResolvedSortedLog.resolve(uuid, new Path(destPath), fs));
       }
       // Recover
       SortedLogRecovery recovery = new SortedLogRecovery(context, fileLenCache, cacheProvider);

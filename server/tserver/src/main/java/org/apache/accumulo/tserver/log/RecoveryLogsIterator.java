@@ -101,12 +101,11 @@ public class RecoveryLogsIterator
         Iterator<Entry<Key,Value>> scanIter = new IteratorAdapter(fileIter);
 
         if (scanIter.hasNext()) {
-          LOG.debug("Write ahead log {} has data in range {} {}", logDir.getOrigin(), start, end);
+          LOG.debug("Write ahead log {} has data in range {} {}", logDir.getWalId(), start, end);
           iterators.add(scanIter);
           fileIters.add(fileIter);
         } else {
-          LOG.debug("Write ahead log {} has no data in range {} {}", logDir.getOrigin(), start,
-              end);
+          LOG.debug("Write ahead log {} has no data in range {} {}", logDir.getWalId(), start, end);
           fileIter.close();
         }
       }
