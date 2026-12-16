@@ -104,10 +104,9 @@ public class ServerAmpleImpl extends AmpleImpl implements Ample {
 
   private void mutateRootGcCandidates(Consumer<RootGcCandidates> mutator) {
     try {
-      // TODO calling create seems unnecessary and is possibly racy and inefficient
-      context.getZooSession().asReaderWriter().mutateOrCreate(ZROOT_TABLET_GC_CANDIDATES,
-          new byte[0], currVal -> {
-            String currJson = new String(currVal, UTF_8);
+      context.getZooSession().asReaderWriter().mutateExisting(ZROOT_TABLET_GC_CANDIDATES,
+          currVal -> {
+            String currJson = new String(currVal);
             RootGcCandidates rgcc = new RootGcCandidates(currJson);
             log.debug("Root GC candidates before change : {}", currJson);
             mutator.accept(rgcc);

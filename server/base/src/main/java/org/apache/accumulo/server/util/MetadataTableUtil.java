@@ -140,14 +140,13 @@ public class MetadataTableUtil {
                 GcCandidate.forTabletDir(tableId, cell.getValue().toString())));
           } else if (family.equals(ExternalCompactionColumnFamily.NAME)) {
             var ecid = ExternalCompactionId.of(key.getColumnQualifierData().toString());
-            var outputFile = CompactionMetadata.fromJson(cell.getValue().toString()).getOutputFile()
-                .getNormalizedPathStr();
+            var compMeta = CompactionMetadata.fromJson(cell.getValue().toString());
             // Add an orphaned compaction marker to delete the file for the compaction when its no
             // longer running. Its ok to add the orphaned marker before deleting the compaction
             // entry because earlier an operation id was added to the tablet that will prevent the
             // compaction from committing.
-            bw.addMutation(OrphanedCompactionSection
-                .mutation(new Ample.OrphanedCompaction(ecid, tableId, outputFile)));
+            var orphanedCompaction = Ample.OrphanedCompaction.from(ecid, tableId, compMeta);
+            bw.addMutation(OrphanedCompactionSection.mutation(orphanedCompaction));
           }
         }
 

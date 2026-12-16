@@ -40,6 +40,7 @@ import org.apache.accumulo.core.util.Pair;
 import org.apache.hadoop.io.Text;
 
 import com.google.common.base.Preconditions;
+import com.google.common.net.HostAndPort;
 
 /**
  * Describes the table schema used for metadata tables
@@ -666,17 +667,17 @@ public class MetadataSchema {
 
     public static Ample.OrphanedCompaction decodeRow(String row) {
       String[] fields = row.split("#");
-      Preconditions.checkArgument(fields.length == 4);
+      Preconditions.checkArgument(fields.length == 5);
       Preconditions.checkArgument(getRowPrefix().equals(fields[0]));
       return new Ample.OrphanedCompaction(ExternalCompactionId.from(fields[1]),
-          TableId.of(fields[2]), fields[3]);
+          TableId.of(fields[2]), HostAndPort.fromString(fields[3]), fields[4]);
     }
 
     public static String encodeRow(Ample.OrphanedCompaction rc) {
       // put the compaction id first in the row because its uuid will spread out nicely and avoid
       // hot spotting
       return getRowPrefix() + "#" + rc.id().canonical() + "#" + rc.table().canonical() + "#"
-          + rc.outputFile();
+          + rc.compactor().toString() + "#" + rc.outputFile();
 
     }
 

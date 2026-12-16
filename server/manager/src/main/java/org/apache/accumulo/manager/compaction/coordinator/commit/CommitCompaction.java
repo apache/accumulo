@@ -74,14 +74,6 @@ public class CommitCompaction extends AbstractFateOperation {
   public Repo<FateEnv> call(FateId fateId, FateEnv env) throws Exception {
     var ecid = ExternalCompactionId.of(commitData.ecid);
     var newFile = Optional.ofNullable(newDatafile).map(f -> ReferencedTabletFile.of(new Path(f)));
-
-    // ELASTICITIY_TODO is it possible to test this code running a 2nd time, simulating a failure
-    // and rerun? Maybe fate could have a testing mode where it calls operations multiple times?
-
-    // It is possible that when this runs that the compaction was previously committed and then the
-    // process died and now its running again. In this case commit should do nothing, but its
-    // important to still carry on with the rest of the steps after commit. This code ignores a that
-    // fact that a commit may not have happened in the current call and continues for this reason.
     TabletMetadata tabletMetadata = commitCompaction(env.getContext(), ecid, newFile);
 
     String loc = null;

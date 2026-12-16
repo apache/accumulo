@@ -83,6 +83,7 @@ import org.apache.accumulo.core.lock.ServiceLockData.ThriftService;
 import org.apache.accumulo.core.lock.ServiceLockPaths.ServiceLockPath;
 import org.apache.accumulo.core.lock.ServiceLockSupport;
 import org.apache.accumulo.core.lock.ServiceLockSupport.ServiceLockWatcher;
+import org.apache.accumulo.core.metadata.RootTable;
 import org.apache.accumulo.core.metadata.ScanServerRefTabletFile;
 import org.apache.accumulo.core.metadata.StoredTabletFile;
 import org.apache.accumulo.core.metadata.schema.Ample;
@@ -213,7 +214,11 @@ public class ScanServer extends AbstractServer
   private volatile String currentAllowedTableRegex;
 
   public ScanServer(ServerOpts opts, String[] args) {
-    super(ServerId.Type.SCAN_SERVER, opts, ServerContext::new, args);
+    super(ServerId.Type.SCAN_SERVER, opts,
+        (siteConfig, rg) -> new ServerContext(siteConfig, rg,
+            Set.of(Constants.ZUSERS, Constants.ZNAMESPACES, Constants.ZTABLES,
+                Constants.ZRESOURCEGROUPS, RootTable.ZROOT_TABLET)),
+        args);
     context = super.getContext();
     context.getWalProviderRegistry();
     LOG.info("Version " + Constants.VERSION);

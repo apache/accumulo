@@ -73,7 +73,8 @@ public class CompactionJobClient implements AutoCloseable {
 
     this.coordinatorLocations = context.getCoordinatorLocations().groupAssignments();
 
-    log.trace("Using coordinator locations {}", coordinatorLocations);
+    log.trace("Created with dataLevel:{} fullScan:{} coordinatorLocations:{}", dataLevel, fullScan,
+        coordinatorLocations);
 
     var uniqueHosts = new HashSet<>(coordinatorLocations.values());
     for (var hostPort : uniqueHosts) {
@@ -145,6 +146,7 @@ public class CompactionJobClient implements AutoCloseable {
           coordinator.client.endFullJobScan(TraceUtil.traceInfo(), context.rpcCreds(),
               dataLevel.name());
         }
+        log.trace("Closed dataLevel:{} fullScan:{}", dataLevel, fullScan);
       } catch (TException e) {
         log.warn("Failed to communicate with coordinator {}", hostAndPort, e);
       } finally {

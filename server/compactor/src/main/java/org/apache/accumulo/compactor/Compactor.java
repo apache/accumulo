@@ -42,6 +42,7 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -53,6 +54,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.function.Supplier;
 
+import org.apache.accumulo.core.Constants;
 import org.apache.accumulo.core.cli.ServerOpts;
 import org.apache.accumulo.core.client.AccumuloSecurityException;
 import org.apache.accumulo.core.client.IteratorSetting;
@@ -98,6 +100,7 @@ import org.apache.accumulo.core.lock.ServiceLockSupport;
 import org.apache.accumulo.core.lock.ServiceLockSupport.ServiceLockWatcher;
 import org.apache.accumulo.core.manager.state.tables.TableState;
 import org.apache.accumulo.core.metadata.ReferencedTabletFile;
+import org.apache.accumulo.core.metadata.RootTable;
 import org.apache.accumulo.core.metadata.StoredTabletFile;
 import org.apache.accumulo.core.metadata.schema.DataFileValue;
 import org.apache.accumulo.core.metadata.schema.ExternalCompactionId;
@@ -235,7 +238,11 @@ public class Compactor extends AbstractServer implements MetricsProducer, Compac
 
   @VisibleForTesting
   protected Compactor(ServerOpts opts, String[] args) {
-    super(ServerId.Type.COMPACTOR, opts, ServerContext::new, args);
+    super(ServerId.Type.COMPACTOR, opts,
+        (siteConfig, rg) -> new ServerContext(siteConfig, rg,
+            Set.of(Constants.ZUSERS, Constants.ZMANAGER_COORDINATOR, Constants.ZNAMESPACES,
+                Constants.ZRESOURCEGROUPS, Constants.ZTABLES, RootTable.ZROOT_TABLET)),
+        args);
   }
 
   @Override
@@ -553,38 +560,49 @@ public class Compactor extends AbstractServer implements MetricsProducer, Compac
 
           Client coordinatorClient = null;
           TDequeuedCompactionJob unreservedJob;
-          try {
-            // Must go to the coordinator that is hosting the queue for the compactor group. All
-            // compactors in the group will go to this single coordinator for this, but the RPC to
-            // pull from the queue is quick in memory operation.
-            coordinatorClient = getCoordinatorClient(GROUP);
-            unreservedJob = coordinatorClient.getCompactionJob(TraceUtil.traceInfo(),
-                getContext().rpcCreds(), this.getResourceGroup().canonical());
-          } finally {
-            ThriftUtil.returnClient(coordinatorClient, getContext());
-          }
+          TNextCompactionJob reservedJob = null;
+          Timer timer = Timer.startNew();
 
-          if (unreservedJob.getJob() == null) {
-            return new TNextCompactionJob(new TExternalCompactionJob(),
-                unreservedJob.getCompactorCount());
-          }
+          do {
+            try {
+              // Must go to the coordinator that is hosting the queue for the compactor group. All
+              // compactors in the group will go to this single coordinator for this, but the RPC to
+              // pull from the queue is quick in memory operation.
+              coordinatorClient = getCoordinatorClient(GROUP);
+              timer.restart();
+              unreservedJob = coordinatorClient.getCompactionJob(TraceUtil.traceInfo(),
+                  getContext().rpcCreds(), this.getResourceGroup().canonical());
+              LOG.trace("getCompactionJob() took {}μs", timer.elapsed(TimeUnit.MICROSECONDS));
+            } finally {
+              ThriftUtil.returnClient(coordinatorClient, getContext());
+            }
 
-          try {
-            // Go to any coordinator to reserve the job, this spreads the metadata operations to
-            // reserve a compaction across all coordinators regardless of compactor group.
-            coordinatorClient = getCoordinatorClient(ANY);
-            ExternalCompactionId eci = ExternalCompactionId.generate(uuid.get());
-            LOG.trace("Attempting to reserve next job, eci = {}", eci);
-            currentCompactionId.set(eci);
-            return coordinatorClient.reserveCompactionJob(TraceUtil.traceInfo(),
-                getContext().rpcCreds(), unreservedJob.getJob(), getAdvertiseAddress().toString(),
-                eci.toString());
-          } catch (Exception e) {
-            currentCompactionId.set(null);
-            throw e;
-          } finally {
-            ThriftUtil.returnClient(coordinatorClient, getContext());
-          }
+            if (unreservedJob.getJob() == null) {
+              return new TNextCompactionJob(new TExternalCompactionJob(),
+                  unreservedJob.getCompactorCount());
+            }
+
+            try {
+              // Go to any coordinator to reserve the job, this spreads the metadata operations to
+              // reserve a compaction across all coordinators regardless of compactor group.
+              coordinatorClient = getCoordinatorClient(ANY);
+              ExternalCompactionId eci = ExternalCompactionId.generate(uuid.get());
+              LOG.trace("Attempting to reserve next job, eci = {}", eci);
+              currentCompactionId.set(eci);
+              timer.restart();
+              reservedJob = coordinatorClient.reserveCompactionJob(TraceUtil.traceInfo(),
+                  getContext().rpcCreds(), unreservedJob.getJob(), getAdvertiseAddress().toString(),
+                  eci.toString());
+              LOG.trace("reserveCompactionJob() took {}μs", timer.elapsed(TimeUnit.MICROSECONDS));
+            } catch (Exception e) {
+              currentCompactionId.set(null);
+              throw e;
+            } finally {
+              ThriftUtil.returnClient(coordinatorClient, getContext());
+            }
+          } while (!reservedJob.getJob().isSetExternalCompactionId());
+
+          return reservedJob;
         });
     return nextJobThriftCall.run();
   }
