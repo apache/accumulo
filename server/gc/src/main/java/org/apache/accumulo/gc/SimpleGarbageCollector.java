@@ -25,11 +25,6 @@ import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.net.UnknownHostException;
 import java.time.Duration;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.Map;
-import java.util.Map.Entry;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.IntStream;
@@ -40,8 +35,6 @@ import org.apache.accumulo.core.client.admin.servers.ServerId;
 import org.apache.accumulo.core.client.admin.servers.ServerId.Type;
 import org.apache.accumulo.core.conf.AccumuloConfiguration;
 import org.apache.accumulo.core.conf.Property;
-import org.apache.accumulo.core.data.ResourceGroupId;
-import org.apache.accumulo.core.data.TableId;
 import org.apache.accumulo.core.lock.ServiceLock;
 import org.apache.accumulo.core.lock.ServiceLockData;
 import org.apache.accumulo.core.lock.ServiceLockData.ThriftService;
@@ -49,16 +42,13 @@ import org.apache.accumulo.core.lock.ServiceLockSupport.HAServiceLockWatcher;
 import org.apache.accumulo.core.metadata.SystemTables;
 import org.apache.accumulo.core.metadata.schema.Ample.DataLevel;
 import org.apache.accumulo.core.metrics.MetricsInfo;
-import org.apache.accumulo.core.spi.balancer.TableLoadBalancer;
 import org.apache.accumulo.core.trace.TraceUtil;
 import org.apache.accumulo.core.util.Timer;
-import org.apache.accumulo.core.util.compaction.ExternalCompactionUtil;
 import org.apache.accumulo.core.util.threads.ThreadPools;
 import org.apache.accumulo.gc.metrics.GcCycleMetrics;
 import org.apache.accumulo.gc.metrics.GcMetrics;
 import org.apache.accumulo.server.AbstractServer;
 import org.apache.accumulo.server.ServerContext;
-import org.apache.accumulo.server.conf.TableConfiguration;
 import org.apache.accumulo.server.fs.VolumeManager;
 import org.apache.accumulo.server.manager.LiveTServerSet;
 import org.apache.accumulo.server.rpc.TServerUtils;
@@ -86,8 +76,6 @@ public class SimpleGarbageCollector extends AbstractServer {
 
   private final GcCycleMetrics gcCycleMetrics = new GcCycleMetrics();
   private ServiceLock gcLock;
-
-  private final Timer lastCompactorCheck = Timer.startNew();
 
   protected SimpleGarbageCollector(ServerOpts opts, String[] args) {
     super(ServerId.Type.GARBAGE_COLLECTOR, opts, ServerContext::new, args);
@@ -320,24 +308,6 @@ public class SimpleGarbageCollector extends AbstractServer {
 
           gcCycleMetrics.incrementRunCycleCount();
           long gcDelay = getConfiguration().getTimeInMillis(Property.GC_CYCLE_DELAY);
-
-          if (lastCompactorCheck.hasElapsed(gcDelay * 3, MILLISECONDS)) {
-            Map<ResourceGroupId,Set<TableId>> resourceMapping = new HashMap<>();
-            for (TableId tid : SystemTables.tableIds()) {
-              TableConfiguration tconf = getContext().getTableConfiguration(tid);
-              String propVal = tconf.get(TableLoadBalancer.TABLE_ASSIGNMENT_GROUP_PROPERTY);
-              ResourceGroupId rg =
-                  propVal == null ? ResourceGroupId.DEFAULT : ResourceGroupId.of(propVal);
-              resourceMapping.computeIfAbsent(rg, k -> new HashSet<>()).add(tid);
-            }
-            for (Entry<ResourceGroupId,Set<TableId>> e : resourceMapping.entrySet()) {
-              if (ExternalCompactionUtil.countCompactors(e.getKey(), getContext()) == 0) {
-                log.warn("No Compactors exist in resource group {} for system table {}", e.getKey(),
-                    e.getValue());
-              }
-            }
-            lastCompactorCheck.restart();
-          }
 
           log.debug("Sleeping for {} milliseconds", gcDelay);
           Thread.sleep(gcDelay);
