@@ -42,6 +42,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 import org.apache.accumulo.access.InvalidAccessExpressionException;
 import org.apache.accumulo.core.client.AccumuloException;
@@ -107,6 +108,7 @@ public class ConditionalWriterImpl implements ConditionalWriter {
   private final Durability durability;
   private final String classLoaderContext;
   private final ConditionalWriterConfig config;
+  private final MemoryLimiter memoryLimiter;
 
   private static class ServerQueue {
     final BlockingQueue<TabletServerMutations<QCMutation>> queue = new LinkedBlockingQueue<>();
@@ -165,14 +167,14 @@ public class ConditionalWriterImpl implements ConditionalWriter {
   }
 
   private static class QCMutation extends ConditionalMutation implements Delayed {
-    private final BlockingQueue<Result> resultQueue;
+    private final Consumer<Result> resultConsumer;
     private long resetTime;
     private long delay = 50;
     private final long entryTime;
 
-    QCMutation(ConditionalMutation cm, BlockingQueue<Result> resultQueue, long entryTime) {
+    QCMutation(ConditionalMutation cm, Consumer<Result> resultConsumer, long entryTime) {
       super(cm);
-      this.resultQueue = resultQueue;
+      this.resultConsumer = resultConsumer;
       this.entryTime = entryTime;
     }
 
@@ -206,7 +208,7 @@ public class ConditionalWriterImpl implements ConditionalWriter {
     }
 
     void queueResult(Result result) {
-      resultQueue.add(result);
+      resultConsumer.accept(result);
     }
   }
 
@@ -388,6 +390,7 @@ public class ConditionalWriterImpl implements ConditionalWriter {
     this.timeout = config.getTimeout(MILLISECONDS);
     this.durability = config.getDurability();
     this.classLoaderContext = config.getClassLoaderContext();
+    this.memoryLimiter = new MemoryLimiter(config.getMaxMemory());
 
     Runnable failureHandler = () -> {
       List<QCMutation> mutations = new ArrayList<>(failedMutations.size());
@@ -407,12 +410,18 @@ public class ConditionalWriterImpl implements ConditionalWriter {
         "Background task that re-queues failed mutations has exited.");
 
     BlockingQueue<Result> resultQueue = new LinkedBlockingQueue<>();
+    Consumer<Result> resultConsumer = result -> {
+      memoryLimiter.returnMemory(result.getMutation().numBytes());
+      resultQueue.add(result);
+    };
 
     List<QCMutation> mutationList = new ArrayList<>();
 
     int count = 0;
 
     long entryTime = System.currentTimeMillis();
+
+    long memory = 0;
 
     mloop: while (mutations.hasNext()) {
       ConditionalMutation mut = mutations.next();
@@ -431,10 +440,11 @@ public class ConditionalWriterImpl implements ConditionalWriter {
       }
 
       // copy the mutations so that even if caller changes it, it will not matter
-      mutationList.add(new QCMutation(mut, resultQueue, entryTime));
+      mutationList.add(new QCMutation(mut, resultConsumer, entryTime));
+      memory += mut.numBytes();
     }
 
-    queue(mutationList);
+    memoryLimiter.useMemory(memory, () -> queue(mutationList));
 
     return new RQIterator(resultQueue, count);
   }

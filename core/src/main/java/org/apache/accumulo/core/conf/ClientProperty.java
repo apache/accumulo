@@ -86,6 +86,9 @@ public enum ClientProperty {
           + "durability for the ConditionalWriter session. A value of \"default\" will use the"
           + " table's durability setting. ",
       "2.1.0", false),
+  CONDITIONAL_WRITER_MAX_MEMORY("conditional.writer.memory.max", "1G", PropertyType.MEMORY,
+      "The maximum amount of memory a conditional writer can use to buffer mutations.", "4.0.0",
+      false),
 
   // Scanner
   SCANNER_BATCH_SIZE("scanner.batch.size", "1000", PropertyType.COUNT,
@@ -243,6 +246,13 @@ public enum ClientProperty {
         "Invalid type setting bytes. Type must be " + PropertyType.COUNT + ", not " + getType());
     String value = getValue(properties);
     return ConfigurationTypeHelper.getNumThreads(value);
+  }
+
+  public long getMemory(Properties properties) {
+    checkState(getType() == PropertyType.MEMORY,
+        "Invalid type setting bytes. Type must be " + PropertyType.MEMORY + ", not " + getType());
+    String value = getValue(properties);
+    return ConfigurationTypeHelper.getFixedMemoryAsBytes(value);
   }
 
   public void setBytes(Properties properties, Long bytes) {
