@@ -144,7 +144,8 @@ public class ExternalCompaction_1_IT extends SharedMiniClusterBase {
   @BeforeAll
   public static void beforeTests() throws Exception {
     startMiniClusterWithConfig(new ExternalCompaction1Config());
-    testLock = new TestLock().createTestLock(getCluster().getServerContext());
+    var context = getCluster().getServerContext();
+    testLock = new TestLock().createLock(context, context.getServerPaths().createAdminLockPath());
   }
 
   @AfterAll

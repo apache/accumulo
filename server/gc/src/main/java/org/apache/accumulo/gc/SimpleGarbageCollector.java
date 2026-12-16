@@ -25,13 +25,14 @@ import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.net.UnknownHostException;
 import java.time.Duration;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.IntStream;
 
+import org.apache.accumulo.core.Constants;
 import org.apache.accumulo.core.cli.ServerOpts;
 import org.apache.accumulo.core.client.AccumuloClient;
-import org.apache.accumulo.core.client.admin.servers.ServerId;
 import org.apache.accumulo.core.client.admin.servers.ServerId.Type;
 import org.apache.accumulo.core.conf.AccumuloConfiguration;
 import org.apache.accumulo.core.conf.Property;
@@ -39,6 +40,7 @@ import org.apache.accumulo.core.lock.ServiceLock;
 import org.apache.accumulo.core.lock.ServiceLockData;
 import org.apache.accumulo.core.lock.ServiceLockData.ThriftService;
 import org.apache.accumulo.core.lock.ServiceLockSupport.HAServiceLockWatcher;
+import org.apache.accumulo.core.metadata.RootTable;
 import org.apache.accumulo.core.metadata.SystemTables;
 import org.apache.accumulo.core.metadata.schema.Ample.DataLevel;
 import org.apache.accumulo.core.metrics.MetricsInfo;
@@ -78,7 +80,11 @@ public class SimpleGarbageCollector extends AbstractServer {
   private ServiceLock gcLock;
 
   protected SimpleGarbageCollector(ServerOpts opts, String[] args) {
-    super(ServerId.Type.GARBAGE_COLLECTOR, opts, ServerContext::new, args);
+    super(Type.GARBAGE_COLLECTOR, opts,
+        (siteConfig, rg) -> new ServerContext(siteConfig, rg,
+            Set.of(Constants.ZUSERS, Constants.ZNAMESPACES, Constants.ZMANAGER_LOCK,
+                Constants.ZTSERVERS, Constants.ZTABLES, RootTable.ZROOT_TABLET)),
+        args);
 
     final AccumuloConfiguration conf = getConfiguration();
 

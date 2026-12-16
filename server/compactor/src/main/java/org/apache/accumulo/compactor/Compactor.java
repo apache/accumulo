@@ -42,6 +42,7 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -53,6 +54,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.function.Supplier;
 
+import org.apache.accumulo.core.Constants;
 import org.apache.accumulo.core.cli.ServerOpts;
 import org.apache.accumulo.core.client.AccumuloSecurityException;
 import org.apache.accumulo.core.client.IteratorSetting;
@@ -98,6 +100,7 @@ import org.apache.accumulo.core.lock.ServiceLockSupport;
 import org.apache.accumulo.core.lock.ServiceLockSupport.ServiceLockWatcher;
 import org.apache.accumulo.core.manager.state.tables.TableState;
 import org.apache.accumulo.core.metadata.ReferencedTabletFile;
+import org.apache.accumulo.core.metadata.RootTable;
 import org.apache.accumulo.core.metadata.StoredTabletFile;
 import org.apache.accumulo.core.metadata.schema.DataFileValue;
 import org.apache.accumulo.core.metadata.schema.ExternalCompactionId;
@@ -235,7 +238,11 @@ public class Compactor extends AbstractServer implements MetricsProducer, Compac
 
   @VisibleForTesting
   protected Compactor(ServerOpts opts, String[] args) {
-    super(ServerId.Type.COMPACTOR, opts, ServerContext::new, args);
+    super(ServerId.Type.COMPACTOR, opts,
+        (siteConfig, rg) -> new ServerContext(siteConfig, rg,
+            Set.of(Constants.ZUSERS, Constants.ZMANAGER_COORDINATOR, Constants.ZNAMESPACES,
+                Constants.ZRESOURCEGROUPS, Constants.ZTABLES, RootTable.ZROOT_TABLET)),
+        args);
   }
 
   @Override
