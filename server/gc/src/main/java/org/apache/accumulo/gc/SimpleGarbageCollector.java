@@ -25,6 +25,7 @@ import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.net.UnknownHostException;
 import java.time.Duration;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.IntStream;
@@ -81,9 +82,8 @@ public class SimpleGarbageCollector extends AbstractServer {
   protected SimpleGarbageCollector(ServerOpts opts, String[] args) {
     super(Type.GARBAGE_COLLECTOR, opts,
         (siteConfig, rg) -> new ServerContext(siteConfig, rg,
-            Set.of(Constants.ZUSERS, Constants.ZNAMESPACES, Constants.ZCOMPACTORS,
-                Constants.ZMANAGER_LOCK, Constants.ZTSERVERS, Constants.ZTABLES,
-                RootTable.ZROOT_TABLET)),
+            Set.of(Constants.ZUSERS, Constants.ZNAMESPACES, Constants.ZMANAGER_LOCK,
+                Constants.ZTSERVERS, Constants.ZTABLES, RootTable.ZROOT_TABLET)),
         args);
 
     final AccumuloConfiguration conf = getConfiguration();
