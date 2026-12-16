@@ -904,6 +904,19 @@ public class Upgrader11to12 implements Upgrader {
     }
   }
 
+  /** Creates a reference from a fully qualified DFS path whose basename is the WAL UUID. */
+  static LogEntry fromPath(Path path) {
+    if (path.toUri().getScheme() == null || !path.isAbsolute()) {
+      throw new IllegalArgumentException("WAL path must be an absolute URI: " + path);
+    }
+    String name = path.getName();
+    UUID id = UUID.fromString(name);
+    if (!id.toString().equals(name)) {
+      throw new IllegalArgumentException("WAL path must end in a canonical UUID: " + path);
+    }
+    return LogEntry.fromReference(DfsWalProvider.PROVIDER_ID, path.toString(), id);
+  }
+
   private static void upgradeWalEntry(Entry<Key,Value> entry, Mutation mutation,
       Collection<Volume> volumes, RecoveryLocationUpgrader migration, Cache<String,Text> converted)
       throws IOException {
@@ -921,7 +934,7 @@ public class Upgrader11to12 implements Upgrader {
       if (walPath.toUri().getScheme() == null || !walPath.isAbsolute()) {
         walPath = qualifyWalPath(walPath, volumes);
       }
-      var wal = DfsWalProvider.fromPath(walPath);
+      var wal = fromPath(walPath);
       if (migration != null) {
         migration.ensureRecoverable(walPath, wal.getUniqueID());
       }
@@ -1060,7 +1073,7 @@ public class Upgrader11to12 implements Upgrader {
       String[] fields = markerData.split(",", 2);
       Preconditions.checkArgument(fields.length == 2, "Expected WAL state and path");
       var state = WalStateManager.WalState.valueOf(fields[0]);
-      var entry = DfsWalProvider.fromPath(new Path(fields[1]));
+      var entry = fromPath(new Path(fields[1]));
       Preconditions.checkArgument(markerId.equals(entry.getUniqueID()),
           "WAL marker UUID %s does not match its znode name %s", entry.getUniqueID(), markerId);
       return new String(WalStateManager.serialize(state, entry), UTF_8);

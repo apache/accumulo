@@ -42,7 +42,8 @@ class RecoveryPathTest {
     var dirs = List.of("hdfs://nn2/accumulo/recovery");
     for (String path : List.of("hdfs://nn1/accumulo/wal/" + ID,
         "hdfs://nn1/accumulo/wal/host+1234/" + ID)) {
-      var log = DfsWalProvider.fromPath(new Path(path));
+      var log = LogEntry.fromReference(DfsWalProvider.PROVIDER_ID, path, UUID.fromString(ID));
+
       assertEquals(new Path(dirs.get(0), ID), RecoveryPath.getRecoveryPath(log, dirs));
     }
   }

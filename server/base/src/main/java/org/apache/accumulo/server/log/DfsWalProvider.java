@@ -28,7 +28,6 @@ import org.apache.accumulo.core.client.Durability;
 import org.apache.accumulo.core.conf.Property;
 import org.apache.accumulo.core.spi.fs.VolumeChooserEnvironment;
 import org.apache.accumulo.core.spi.wal.WalProvider;
-import org.apache.accumulo.core.tabletserver.log.LogEntry;
 import org.apache.accumulo.server.ServerContext;
 import org.apache.accumulo.server.ServiceEnvironmentImpl;
 import org.apache.accumulo.server.fs.VolumeChooserEnvironmentImpl;
@@ -80,19 +79,6 @@ public class DfsWalProvider implements WalProvider {
   public Duration prepareForRecovery(String reference) throws IOException {
     return logCloser.close(context.getConfiguration(), context.getHadoopConf(),
         context.getVolumeManager(), new Path(reference));
-  }
-
-  /** Creates a reference from a fully qualified DFS path whose basename is the WAL UUID. */
-  public static LogEntry fromPath(Path path) {
-    if (path.toUri().getScheme() == null || !path.isAbsolute()) {
-      throw new IllegalArgumentException("WAL path must be an absolute URI: " + path);
-    }
-    String name = path.getName();
-    UUID id = UUID.fromString(name);
-    if (!id.toString().equals(name)) {
-      throw new IllegalArgumentException("WAL path must end in a canonical UUID: " + path);
-    }
-    return LogEntry.fromReference(PROVIDER_ID, path.toString(), id);
   }
 
   @Override

@@ -224,7 +224,7 @@ public class Upgrader11to12Test extends WithTestNames {
     assertEquals(2, updates.size());
     var added = updates.stream().filter(update -> !update.isDeleted()).findFirst().orElseThrow();
     var deleted = updates.stream().filter(ColumnUpdate::isDeleted).findFirst().orElseThrow();
-    String newQualifier = DfsWalProvider.fromPath(new Path(path)).getColumnQualifier().toString();
+    String newQualifier = Upgrader11to12.fromPath(new Path(path)).getColumnQualifier().toString();
     assertEquals(newQualifier, new Text(added.getColumnQualifier()).toString());
     assertEquals("-/" + path, new Text(deleted.getColumnQualifier()).toString());
 
@@ -267,9 +267,9 @@ public class Upgrader11to12Test extends WithTestNames {
     String referencePrefix = "hdfs://nn/accumulo/wal/host+1234/";
     String oldData = "CLOSED," + referencePrefix + uuid;
     byte[] upgradedData = WalStateManager.serialize(WalState.CLOSED,
-        DfsWalProvider.fromPath(new Path(referencePrefix + uuid)));
+        Upgrader11to12.fromPath(new Path(referencePrefix + uuid)));
     byte[] existingData = WalStateManager.serialize(WalState.OPEN,
-        DfsWalProvider.fromPath(new Path(referencePrefix + existingUuid)));
+        Upgrader11to12.fromPath(new Path(referencePrefix + existingUuid)));
 
     expect(context.getZooSession()).andReturn(zk);
     expect(zk.asReaderWriter()).andReturn(zrw);
@@ -313,7 +313,7 @@ public class Upgrader11to12Test extends WithTestNames {
         scanData.put(walKey, new Value("wal-value"));
         oldQualifiers.add(oldQualifier);
         expectedQualifiers
-            .add(DfsWalProvider.fromPath(existingWal).getColumnQualifier().toString());
+            .add(Upgrader11to12.fromPath(existingWal).getColumnQualifier().toString());
       }
 
       ArrayList<Mutation> mutations = new ArrayList<>();
@@ -361,7 +361,7 @@ public class Upgrader11to12Test extends WithTestNames {
         List.of(Map.entry(first, new Value()), Map.entry(second, new Value())), "accumulo.metadata",
         List.of(volume));
     assertEquals(2, mutations.size());
-    var newQualifier = DfsWalProvider.fromPath(qualifiedPath).getColumnQualifier();
+    var newQualifier = Upgrader11to12.fromPath(qualifiedPath).getColumnQualifier();
     for (Mutation mutation : mutations) {
       assertEquals(newQualifier, new Text(mutation.getUpdates().get(0).getColumnQualifier()));
     }
