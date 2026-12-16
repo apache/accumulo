@@ -560,38 +560,49 @@ public class Compactor extends AbstractServer implements MetricsProducer, Compac
 
           Client coordinatorClient = null;
           TDequeuedCompactionJob unreservedJob;
-          try {
-            // Must go to the coordinator that is hosting the queue for the compactor group. All
-            // compactors in the group will go to this single coordinator for this, but the RPC to
-            // pull from the queue is quick in memory operation.
-            coordinatorClient = getCoordinatorClient(GROUP);
-            unreservedJob = coordinatorClient.getCompactionJob(TraceUtil.traceInfo(),
-                getContext().rpcCreds(), this.getResourceGroup().canonical());
-          } finally {
-            ThriftUtil.returnClient(coordinatorClient, getContext());
-          }
+          TNextCompactionJob reservedJob = null;
+          Timer timer = Timer.startNew();
 
-          if (unreservedJob.getJob() == null) {
-            return new TNextCompactionJob(new TExternalCompactionJob(),
-                unreservedJob.getCompactorCount());
-          }
+          do {
+            try {
+              // Must go to the coordinator that is hosting the queue for the compactor group. All
+              // compactors in the group will go to this single coordinator for this, but the RPC to
+              // pull from the queue is quick in memory operation.
+              coordinatorClient = getCoordinatorClient(GROUP);
+              timer.restart();
+              unreservedJob = coordinatorClient.getCompactionJob(TraceUtil.traceInfo(),
+                  getContext().rpcCreds(), this.getResourceGroup().canonical());
+              LOG.trace("getCompactionJob() took {}μs", timer.elapsed(TimeUnit.MICROSECONDS));
+            } finally {
+              ThriftUtil.returnClient(coordinatorClient, getContext());
+            }
 
-          try {
-            // Go to any coordinator to reserve the job, this spreads the metadata operations to
-            // reserve a compaction across all coordinators regardless of compactor group.
-            coordinatorClient = getCoordinatorClient(ANY);
-            ExternalCompactionId eci = ExternalCompactionId.generate(uuid.get());
-            LOG.trace("Attempting to reserve next job, eci = {}", eci);
-            currentCompactionId.set(eci);
-            return coordinatorClient.reserveCompactionJob(TraceUtil.traceInfo(),
-                getContext().rpcCreds(), unreservedJob.getJob(), getAdvertiseAddress().toString(),
-                eci.toString());
-          } catch (Exception e) {
-            currentCompactionId.set(null);
-            throw e;
-          } finally {
-            ThriftUtil.returnClient(coordinatorClient, getContext());
-          }
+            if (unreservedJob.getJob() == null) {
+              return new TNextCompactionJob(new TExternalCompactionJob(),
+                  unreservedJob.getCompactorCount());
+            }
+
+            try {
+              // Go to any coordinator to reserve the job, this spreads the metadata operations to
+              // reserve a compaction across all coordinators regardless of compactor group.
+              coordinatorClient = getCoordinatorClient(ANY);
+              ExternalCompactionId eci = ExternalCompactionId.generate(uuid.get());
+              LOG.trace("Attempting to reserve next job, eci = {}", eci);
+              currentCompactionId.set(eci);
+              timer.restart();
+              reservedJob = coordinatorClient.reserveCompactionJob(TraceUtil.traceInfo(),
+                  getContext().rpcCreds(), unreservedJob.getJob(), getAdvertiseAddress().toString(),
+                  eci.toString());
+              LOG.trace("reserveCompactionJob() took {}μs", timer.elapsed(TimeUnit.MICROSECONDS));
+            } catch (Exception e) {
+              currentCompactionId.set(null);
+              throw e;
+            } finally {
+              ThriftUtil.returnClient(coordinatorClient, getContext());
+            }
+          } while (!reservedJob.getJob().isSetExternalCompactionId());
+
+          return reservedJob;
         });
     return nextJobThriftCall.run();
   }
