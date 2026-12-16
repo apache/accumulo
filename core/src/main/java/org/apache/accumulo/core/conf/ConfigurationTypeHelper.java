@@ -233,8 +233,8 @@ public class ConfigurationTypeHelper {
     } else {
       nThreads = Integer.parseInt(threads);
     }
-    if (nThreads < 1) {
-      throw new IllegalArgumentException("Threads value cannot be less than 1");
+    if (nThreads < 0) {
+      throw new IllegalArgumentException("Threads value cannot be less than 0");
     }
     return nThreads;
   }

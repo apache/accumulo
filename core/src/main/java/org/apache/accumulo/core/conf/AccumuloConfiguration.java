@@ -614,7 +614,7 @@ public abstract class AccumuloConfiguration implements Iterable<Entry<String,Str
         String val = subEntry.getValue();
 
         if (opt.equals(SCAN_EXEC_THREADS)) {
-          threads = Integer.parseInt(val);
+          threads = ConfigurationTypeHelper.getNumThreads(val);
         } else if (opt.equals(SCAN_EXEC_PRIORITY)) {
           prio = Integer.parseInt(val);
         } else if (opt.equals(SCAN_EXEC_PRIORITIZER)) {
@@ -630,8 +630,8 @@ public abstract class AccumuloConfiguration implements Iterable<Entry<String,Str
         }
       }
 
-      Preconditions.checkArgument(threads != null && threads > 0,
-          "Scan resource %s incorrectly specified threads", name);
+      Preconditions.checkArgument(threads != null,
+          "Scan resource %s is missing required option: %s", name, SCAN_EXEC_THREADS);
 
       scanResources.add(new ScanExecutorConfig(name, threads,
           prio == null ? OptionalInt.empty() : OptionalInt.of(prio),
