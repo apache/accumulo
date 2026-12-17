@@ -29,6 +29,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -58,6 +59,7 @@ import org.apache.accumulo.core.clientImpl.thrift.ThriftSecurityException;
 import org.apache.accumulo.core.data.ByteSequence;
 import org.apache.accumulo.core.data.Condition;
 import org.apache.accumulo.core.data.ConditionalMutation;
+import org.apache.accumulo.core.data.Mutation;
 import org.apache.accumulo.core.data.TableId;
 import org.apache.accumulo.core.dataImpl.KeyExtent;
 import org.apache.accumulo.core.dataImpl.thrift.TCMResult;
@@ -76,6 +78,7 @@ import org.apache.accumulo.core.tabletingest.thrift.TabletIngestClientService;
 import org.apache.accumulo.core.tabletserver.thrift.NoSuchScanIDException;
 import org.apache.accumulo.core.trace.TraceUtil;
 import org.apache.accumulo.core.util.ByteBufferUtil;
+import org.apache.accumulo.core.util.Timer;
 import org.apache.accumulo.core.util.threads.ThreadPools;
 import org.apache.accumulo.core.util.threads.Threads;
 import org.apache.commons.collections4.map.LRUMap;
@@ -444,6 +447,10 @@ public class ConditionalWriterImpl implements ConditionalWriter {
       memory += mut.numBytes();
     }
 
+    if (log.isTraceEnabled()) {
+      log.trace("Reserving memory tableId:{} bytes:{} mutations:{} bytesReserved:{}.", tableId,
+          memory, mutationList.size(), memoryLimiter.memoryUsed());
+    }
     memoryLimiter.useMemory(memory, () -> queue(mutationList));
 
     return new RQIterator(resultQueue, count);
@@ -596,6 +603,11 @@ public class ConditionalWriterImpl implements ConditionalWriter {
       // getClient() call must come after converMutations in case it throws a TException
       client = getClient(location);
 
+      Timer timer = null;
+      if (log.isTraceEnabled()) {
+        timer = Timer.startNew();
+      }
+
       List<TCMResult> tresults = null;
       while (tresults == null) {
         try {
@@ -606,6 +618,22 @@ public class ConditionalWriterImpl implements ConditionalWriter {
           sessionId = null;
           invalidateSessionID(location);
         }
+      }
+
+      if (timer != null) {
+        var extents = mutations.getMutations().keySet().size();
+        var numMutations = mutations.getMutations().values().stream().mapToLong(List::size).sum();
+        // sum of all the mutations sizes
+        var dataSize = mutations.getMutations().values().stream()
+            .mapToLong(ml -> ml.stream().mapToLong(Mutation::numBytes).sum()).sum();
+
+        var resultCounts = new EnumMap<TCMStatus,Integer>(TCMStatus.class);
+        tresults.forEach(tcmResult -> resultCounts.merge(tcmResult.getStatus(), 1, Integer::sum));
+
+        log.trace(
+            "Sent mutations tableId:{} tserver:{} tablets:{} mutations:{} dataSize:{} time:{}μs results:{}",
+            tableId, location, extents, numMutations, dataSize,
+            timer.elapsed(TimeUnit.MICROSECONDS), resultCounts);
       }
 
       HashSet<KeyExtent> extentsToInvalidate = new HashSet<>();
