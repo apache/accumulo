@@ -531,6 +531,10 @@ public class ClientContext implements AccumuloClient {
     if (maxThreads != null) {
       conditionalWriterConfig.setMaxWriteThreads(maxThreads);
     }
+    Long maxMem = ClientProperty.CONDITIONAL_WRITER_MAX_MEMORY.getMemory(props);
+    if (maxMem != null) {
+      conditionalWriterConfig.setMaxMemory(maxMem);
+    }
     return conditionalWriterConfig;
   }
 
