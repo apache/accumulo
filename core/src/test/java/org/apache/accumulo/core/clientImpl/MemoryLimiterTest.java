@@ -64,7 +64,7 @@ public class MemoryLimiterTest {
         }
 
         if (memUsed > 0) {
-          assertTrue(memUsed <= 1000+50+90, "memUsed:"+memUsed);
+          assertTrue(memUsed <= 1000 + 50 + 90, "memUsed:" + memUsed);
           memoryLimiter.returnMemory(memUsed);
         } else {
           UtilWaitThread.sleep(1);
