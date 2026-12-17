@@ -43,7 +43,7 @@ public class MemoryLimiter {
   public void useMemory(long amount, Runnable operation) {
     Preconditions.checkArgument(amount > 0, "Illegal memory amount %s", amount);
     synchronized (this) {
-      while (memoryUsed + amount > memoryLimit) {
+      while (memoryUsed > memoryLimit) {
         try {
           wait();
         } catch (InterruptedException e) {
