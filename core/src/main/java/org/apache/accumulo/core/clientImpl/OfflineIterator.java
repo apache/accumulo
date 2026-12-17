@@ -27,9 +27,10 @@ import static org.apache.accumulo.core.util.UtilWaitThread.sleepUninterruptibly;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collection;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
 import java.util.Map.Entry;
 
 import org.apache.accumulo.core.client.AccumuloException;
@@ -55,12 +56,14 @@ import org.apache.accumulo.core.iterators.IteratorUtil.IteratorScope;
 import org.apache.accumulo.core.iterators.SortedKeyValueIterator;
 import org.apache.accumulo.core.iteratorsImpl.ClientIteratorEnvironment;
 import org.apache.accumulo.core.iteratorsImpl.IteratorConfigUtil;
+import org.apache.accumulo.core.iteratorsImpl.system.InterruptibleIterator;
 import org.apache.accumulo.core.iteratorsImpl.system.MultiIterator;
 import org.apache.accumulo.core.iteratorsImpl.system.MultiShuffledIterator;
 import org.apache.accumulo.core.iteratorsImpl.system.SystemIteratorUtil;
+import org.apache.accumulo.core.iteratorsImpl.system.TimeSettingIterator;
 import org.apache.accumulo.core.manager.state.tables.TableState;
 import org.apache.accumulo.core.metadata.StoredTabletFile;
-import org.apache.accumulo.core.metadata.TabletFile;
+import org.apache.accumulo.core.metadata.schema.DataFileValue;
 import org.apache.accumulo.core.metadata.schema.MetadataSchema.TabletsSection;
 import org.apache.accumulo.core.metadata.schema.TabletMetadata;
 import org.apache.accumulo.core.metadata.schema.TabletsMetadata;
@@ -82,7 +85,7 @@ class OfflineIterator implements Iterator<Entry<Key,Value>> {
   private final Authorizations authorizations;
   private final ClientContext context;
   private final ScannerOptions options;
-  private final ArrayList<SortedKeyValueIterator<Key,Value>> readers;
+  private final ArrayList<FileSKVIterator> readers;
 
   public OfflineIterator(ScannerOptions options, ClientContext context,
       Authorizations authorizations, Text table, Range range) {
@@ -190,7 +193,7 @@ class OfflineIterator implements Iterator<Entry<Key,Value>> {
           " " + currentExtent + " is not previous extent " + tablet.getExtent());
     }
 
-    iter = createIterator(tablet.getExtent(), tablet.getFiles());
+    iter = createIterator(tablet.getExtent(), tablet.getFilesMap());
     iter.seek(range, LocalityGroupUtil.families(options.fetchedColumns),
         !options.fetchedColumns.isEmpty());
     currentExtent = tablet.getExtent();
@@ -205,8 +208,8 @@ class OfflineIterator implements Iterator<Entry<Key,Value>> {
   }
 
   private SortedKeyValueIterator<Key,Value> createIterator(KeyExtent extent,
-      Collection<StoredTabletFile> absFiles) throws TableNotFoundException, AccumuloException,
-      IOException, AccumuloSecurityException, ReflectiveOperationException {
+      Map<StoredTabletFile,DataFileValue> absFiles) throws TableNotFoundException,
+      AccumuloException, IOException, AccumuloSecurityException, ReflectiveOperationException {
 
     // possible race condition here, if table is renamed
     String tableName = context.getTableName(tableId);
@@ -216,8 +219,8 @@ class OfflineIterator implements Iterator<Entry<Key,Value>> {
 
     Configuration conf = context.getHadoopConf();
 
-    for (SortedKeyValueIterator<Key,Value> reader : readers) {
-      ((FileSKVIterator) reader).close();
+    for (FileSKVIterator reader : readers) {
+      reader.close();
     }
 
     readers.clear();
@@ -230,25 +233,35 @@ class OfflineIterator implements Iterator<Entry<Key,Value>> {
     if (scannerSamplerConfigImpl != null && !scannerSamplerConfigImpl.equals(samplerConfImpl)) {
       throw new SampleNotPresentException();
     }
-    for (TabletFile file : absFiles) {
+    List<SortedKeyValueIterator<Key,Value>> iters = new ArrayList<>(absFiles.size());
+    readers.ensureCapacity(absFiles.size());
+    for (Entry<StoredTabletFile,DataFileValue> entry : absFiles.entrySet()) {
+      StoredTabletFile file = entry.getKey();
+      DataFileValue dfv = entry.getValue();
       var cs = CryptoFactoryLoader.getServiceForClientWithTable(systemConf, tableConf, tableId);
       FileSystem fs = VolumeConfiguration.fileSystemForPath(file.getPathStr(), conf);
       FileSKVIterator reader = FileOperations.getInstance().newReaderBuilder()
           .forFile(file.getPathStr(), fs, conf, cs).withTableConfiguration(tableCC).build();
+      readers.add(reader);
+
+      InterruptibleIterator fileIter = reader;
       if (scannerSamplerConfigImpl != null) {
-        reader = reader.getSample(scannerSamplerConfigImpl);
-        if (reader == null) {
+        fileIter = reader.getSample(scannerSamplerConfigImpl);
+        if (fileIter == null) {
           throw new SampleNotPresentException();
         }
       }
-      readers.add(reader);
+      if (dfv.isTimeSet()) {
+        fileIter = new TimeSettingIterator(fileIter, dfv.getTime());
+      }
+      iters.add(fileIter);
     }
 
     MultiIterator multiIter;
     if (tableCC.getBoolean(Property.TABLE_SHUFFLE_SOURCES)) {
-      multiIter = new MultiShuffledIterator(readers, extent.toDataRange());
+      multiIter = new MultiShuffledIterator(iters, extent.toDataRange());
     } else {
-      multiIter = new MultiIterator(readers, extent.toDataRange());
+      multiIter = new MultiIterator(iters, extent.toDataRange());
     }
 
     ClientIteratorEnvironment.Builder iterEnvBuilder =
