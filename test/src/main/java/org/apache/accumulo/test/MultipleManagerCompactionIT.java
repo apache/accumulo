@@ -175,9 +175,9 @@ public class MultipleManagerCompactionIT extends ConfigurableMacBase {
       }
     }
 
-    throw new AssertionError("Timed out waiting for drained queue metrics: " + "DCQ1 queued="
-        + queued1 + " size=" + size1 + " dequeued=" + dequeued1 + "; DCQ2 queued=" + queued2
-        + " size=" + size2 + " dequeued=" + dequeued2);
+    throw new AssertionError("Timed out waiting for drained queue metrics: DCQ1 queued=" + queued1
+        + " size=" + size1 + " dequeued=" + dequeued1 + "; DCQ2 queued=" + queued2 + " size="
+        + size2 + " dequeued=" + dequeued2);
   }
 
   private void waitForNoCompactors() {
