@@ -44,7 +44,6 @@ import org.apache.accumulo.core.conf.DefaultConfiguration;
 import org.apache.accumulo.core.data.TableId;
 import org.apache.accumulo.core.dataImpl.KeyExtent;
 import org.apache.accumulo.core.spi.crypto.GenericCryptoServiceFactory;
-import org.apache.accumulo.core.tabletserver.log.LogEntry;
 import org.apache.accumulo.core.util.Pair;
 import org.apache.accumulo.server.ServerContext;
 import org.apache.accumulo.server.fs.VolumeManager;
@@ -179,13 +178,14 @@ public class RecoveryLogsIteratorTest extends WithTestNames {
 
   @Test
   public void testSingleFile() throws IOException {
+    UUID uuid = UUID.randomUUID();
     String destPath = "file://" + workDir + "/" + VolumeManager.FileType.WAL.getDirectory()
-        + "/localhost+9997/" + UUID.randomUUID();
+        + "/localhost+9997/" + uuid;
     fs.create(new Path(destPath));
 
     assertThrows(IOException.class,
         () -> new RecoveryLogsIterator(context,
-            Collections.singletonList(ResolvedSortedLog.resolve(LogEntry.fromPath(destPath), fs)),
+            Collections.singletonList(ResolvedSortedLog.resolve(uuid, new Path(destPath), fs)),
             null, null, false),
         "Finish marker should not be found for a single file.");
   }
@@ -248,8 +248,6 @@ public class RecoveryLogsIteratorTest extends WithTestNames {
 
     for (Entry<String,KeyValue[]> entry : logs.entrySet()) {
       var uuid = UUID.randomUUID();
-      String origPath = "file://" + workDir + "/" + entry.getKey() + "/"
-          + VolumeManager.FileType.WAL.getDirectory() + "/localhost+9997/" + uuid;
       String destPath = "file://" + workDir + "/" + entry.getKey() + "/"
           + VolumeManager.FileType.RECOVERY.getDirectory() + "/" + uuid;
 
@@ -266,7 +264,7 @@ public class RecoveryLogsIteratorTest extends WithTestNames {
         ns.create(SortedLogState.getFinishedMarkerPath(destPath));
       }
 
-      var rsl = ResolvedSortedLog.resolve(LogEntry.fromPath(origPath), fs);
+      var rsl = ResolvedSortedLog.resolve(uuid, new Path(destPath), fs);
       dirs.add(rsl);
     }
   }

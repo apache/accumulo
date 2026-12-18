@@ -30,6 +30,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map.Entry;
 import java.util.Set;
+import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -42,7 +43,6 @@ import org.apache.accumulo.core.data.TableId;
 import org.apache.accumulo.core.dataImpl.KeyExtent;
 import org.apache.accumulo.core.spi.crypto.CryptoEnvironment;
 import org.apache.accumulo.core.spi.crypto.NoFileEncrypter;
-import org.apache.accumulo.core.tabletserver.log.LogEntry;
 import org.apache.accumulo.server.ServerContext;
 import org.apache.accumulo.server.fs.VolumeManager;
 import org.apache.accumulo.server.util.ServerKeywordExecutable;
@@ -176,7 +176,9 @@ public class LogReader extends ServerKeywordExecutable<ReaderOpts> {
         } else {
           // read the log entries in a sorted RFile. This has to be a directory that contains the
           // finished file.
-          var rsl = ResolvedSortedLog.resolve(LogEntry.fromPath(path.toString()), fs);
+          UUID uuid = UUID.randomUUID();
+          log.debug("Using fake WAL UUID value {}", uuid);
+          var rsl = ResolvedSortedLog.resolve(uuid, path, fs);
           try (var rli = new RecoveryLogsIterator(context, Collections.singletonList(rsl), null,
               null, false)) {
             while (rli.hasNext()) {

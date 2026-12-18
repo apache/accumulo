@@ -32,7 +32,7 @@ import org.apache.accumulo.core.metadata.TServerInstance;
 import org.apache.accumulo.core.metadata.schema.TabletMetadata;
 import org.apache.accumulo.server.ServerContext;
 import org.apache.accumulo.server.log.WalStateManager;
-import org.apache.accumulo.server.log.WalStateManager.WalStatePath;
+import org.apache.accumulo.server.log.WalStateManager.WalStateRef;
 import org.apache.accumulo.server.util.adminCommand.SystemCheck.Check;
 
 import com.google.common.collect.Sets;
@@ -168,10 +168,10 @@ public class SystemConfigCheckRunner implements CheckRunner {
     var walsBefore = gatherWalsFromZK(context, zrw);
 
     // gather any wals present in ZooKeeper but missing in DFS
-    Map<TServerInstance,Set<WalStatePath>> missingWals = new HashMap<>();
+    Map<TServerInstance,Set<WalStateRef>> missingWals = new HashMap<>();
     for (var instanceAndWals : walsBefore.entrySet()) {
       for (var wal : instanceAndWals.getValue()) {
-        if (!context.getVolumeManager().exists(wal.path())) {
+        if (!context.getWalProviderRegistry().get(wal.providerId()).exists(wal.reference())) {
           missingWals.computeIfAbsent(instanceAndWals.getKey(), k -> new HashSet<>()).add(wal);
         }
       }
@@ -194,11 +194,11 @@ public class SystemConfigCheckRunner implements CheckRunner {
     return status;
   }
 
-  private static Map<TServerInstance,Set<WalStatePath>> gatherWalsFromZK(ServerContext context,
+  private static Map<TServerInstance,Set<WalStateRef>> gatherWalsFromZK(ServerContext context,
       ZooReaderWriter zrw) throws Exception {
     final var rootWalsDir = WalStateManager.ZWALS;
     var tserverInstances = TabletMetadata.getLiveTServers(context);
-    Map<TServerInstance,Set<WalStatePath>> wals = new HashMap<>(tserverInstances.size());
+    Map<TServerInstance,Set<WalStateRef>> wals = new HashMap<>(tserverInstances.size());
     for (var tsi : tserverInstances) {
       wals.put(tsi, new HashSet<>());
       // each child node of the root wals dir is a TServerInstance
@@ -219,7 +219,7 @@ public class SystemConfigCheckRunner implements CheckRunner {
         if (data == null) {
           continue;
         }
-        var parseRes = WalStateManager.parse(data);
+        var parseRes = WalStateManager.parse(data, java.util.UUID.fromString(walPath));
         log.trace("Successfully parsed WAL metadata at {} result {}", fullWalPath, parseRes);
         if (parseRes.state() == WalStateManager.WalState.OPEN
             || parseRes.state() == WalStateManager.WalState.CLOSED) {

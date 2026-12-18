@@ -57,7 +57,7 @@ import org.apache.accumulo.server.fs.VolumeManager;
 import org.apache.accumulo.server.log.WalStateManager;
 import org.apache.accumulo.server.log.WalStateManager.WalMarkerException;
 import org.apache.accumulo.server.log.WalStateManager.WalState;
-import org.apache.accumulo.server.log.WalStateManager.WalStatePath;
+import org.apache.accumulo.server.log.WalStateManager.WalStateRef;
 import org.apache.accumulo.server.manager.LiveTServerSet;
 import org.apache.hadoop.fs.FileStatus;
 import org.apache.hadoop.fs.Path;
@@ -124,7 +124,7 @@ public class GarbageCollectWriteAheadLogs {
       long count;
       long fileScanStop;
       Map<TServerInstance,Set<UUID>> logsByServer;
-      Map<UUID,WalStatePath> logsState;
+      Map<UUID,WalStateRef> logsState;
       Map<UUID,Path> recoveryLogs;
 
       Span span = TraceUtil.startSpan(this.getClass(), "getCandidates");
@@ -180,13 +180,13 @@ public class GarbageCollectWriteAheadLogs {
       try (Scope scope = span4.makeCurrent()) {
 
         logsState.keySet().retainAll(uuidToTServer.keySet());
-        count = removeFiles(logsState.values(), status);
+        count = removeWALFiles(logsState.values(), status);
 
         removeStop = System.currentTimeMillis();
         log.info(String.format("%d total logs removed from %d servers in %.2f seconds", count,
             logsByServer.size(), (removeStop - logEntryScanStop) / 1000.));
 
-        count = removeFiles(recoveryLogs.values());
+        count = removeRecoveryLogFiles(recoveryLogs.values());
         log.info("{} recovery logs removed", count);
       } catch (Exception e) {
         TraceUtil.setException(span4, e, true);
@@ -241,8 +241,8 @@ public class GarbageCollectWriteAheadLogs {
     return result;
   }
 
-  private Future<?> removeFile(ExecutorService deleteThreadPool, Path path, AtomicLong counter,
-      String msg) {
+  private Future<?> removeRecoveryLogFile(ExecutorService deleteThreadPool, Path path,
+      AtomicLong counter, String msg) {
     return deleteThreadPool.submit(() -> {
       try {
         log.debug(msg);
@@ -258,24 +258,33 @@ public class GarbageCollectWriteAheadLogs {
     });
   }
 
-  private long removeFiles(Collection<WalStatePath> collection, final GCStatus status) {
+  private long removeWALFiles(Collection<WalStateRef> collection, final GCStatus status) {
 
     final ExecutorService deleteThreadPool = ThreadPools.getServerThreadPools()
         .createExecutorService(context.getConfiguration(), Property.GC_DELETE_WAL_THREADS);
-    final Map<Path,Future<?>> futures = new HashMap<>(collection.size());
+    final Map<WalStateRef,Future<?>> futures = new HashMap<>(collection.size());
     final AtomicLong counter = new AtomicLong();
 
     try {
-      for (WalStatePath stateFile : collection) {
-        Path path = stateFile.path();
-        futures.put(path, removeFile(deleteThreadPool, path, counter,
-            "Removing " + stateFile.state() + " WAL " + path));
+      for (WalStateRef stateFile : collection) {
+        String reference = stateFile.reference();
+        futures.put(stateFile, deleteThreadPool.submit(() -> {
+          try {
+            log.debug("Removing WAL: {}", stateFile);
+            context.getWalProviderRegistry().get(stateFile.providerId()).delete(reference);
+            counter.incrementAndGet();
+          } catch (FileNotFoundException e) {
+            // ignored
+          } catch (IOException e) {
+            log.error("Unable to delete WAL: {}", stateFile, e);
+          }
+        }));
       }
 
       while (!futures.isEmpty()) {
-        Iterator<Entry<Path,Future<?>>> iter = futures.entrySet().iterator();
+        Iterator<Entry<WalStateRef,Future<?>>> iter = futures.entrySet().iterator();
         while (iter.hasNext()) {
-          Entry<Path,Future<?>> f = iter.next();
+          Entry<WalStateRef,Future<?>> f = iter.next();
           if (f.getValue().isDone()) {
             try {
               iter.remove();
@@ -302,7 +311,7 @@ public class GarbageCollectWriteAheadLogs {
     return counter.get();
   }
 
-  private long removeFiles(Collection<Path> values) {
+  private long removeRecoveryLogFiles(Collection<Path> values) {
 
     final ExecutorService deleteThreadPool = ThreadPools.getServerThreadPools()
         .createExecutorService(context.getConfiguration(), Property.GC_DELETE_WAL_THREADS);
@@ -311,8 +320,8 @@ public class GarbageCollectWriteAheadLogs {
 
     try {
       for (Path path : values) {
-        futures.put(path,
-            removeFile(deleteThreadPool, path, counter, "Removing recovery log " + path));
+        futures.put(path, removeRecoveryLogFile(deleteThreadPool, path, counter,
+            "Removing recovery log " + path));
       }
 
       while (!futures.isEmpty()) {
@@ -346,7 +355,7 @@ public class GarbageCollectWriteAheadLogs {
   }
 
   private Map<UUID,TServerInstance> removeEntriesInUse(Map<TServerInstance,Set<UUID>> candidates,
-      Set<TServerInstance> liveServers, Map<UUID,WalStatePath> logsState,
+      Set<TServerInstance> liveServers, Map<UUID,WalStateRef> logsState,
       Map<UUID,Path> recoveryLogs) {
 
     Map<UUID,TServerInstance> result = new HashMap<>();
@@ -408,7 +417,7 @@ public class GarbageCollectWriteAheadLogs {
    * @return total number of log files
    */
   private long getCurrent(Map<TServerInstance,Set<UUID>> logsByServer,
-      Map<UUID,WalStatePath> logState) throws Exception {
+      Map<UUID,WalStateRef> logState) throws Exception {
 
     // get all the unused WALs in zookeeper
     long result = 0;
