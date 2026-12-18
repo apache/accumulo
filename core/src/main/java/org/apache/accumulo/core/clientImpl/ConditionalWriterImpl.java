@@ -444,7 +444,7 @@ public class ConditionalWriterImpl implements ConditionalWriter {
       memory += mut.numBytes();
     }
 
-    if(!mutationList.isEmpty()) {
+    if (!mutationList.isEmpty()) {
       memoryLimiter.useMemory(memory, () -> queue(mutationList));
     }
 
