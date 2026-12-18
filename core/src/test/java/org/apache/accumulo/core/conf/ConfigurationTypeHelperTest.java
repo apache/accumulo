@@ -226,13 +226,10 @@ public class ConfigurationTypeHelperTest {
   }
 
   @Test
-  public void testGetNumberOfThreadsNegativeOrZeroFailure() {
+  public void testGetNumberOfThreadsNegativeFailure() {
     Exception exception = assertThrows(IllegalArgumentException.class,
         () -> ConfigurationTypeHelper.getNumThreads("-1"));
-    assertEquals("Threads value cannot be less than 1", exception.getMessage());
-    exception = assertThrows(IllegalArgumentException.class,
-        () -> ConfigurationTypeHelper.getNumThreads("0"));
-    assertEquals("Threads value cannot be less than 1", exception.getMessage());
+    assertEquals("Threads value cannot be less than 0", exception.getMessage());
   }
 
   @Test

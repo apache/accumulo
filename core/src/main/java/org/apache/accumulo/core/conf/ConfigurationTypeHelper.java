@@ -228,13 +228,13 @@ public class ConfigurationTypeHelper {
     }
     int nThreads;
     if (threads.toUpperCase().endsWith("C")) {
-      nThreads = Runtime.getRuntime().availableProcessors()
-          * Integer.parseInt(threads.substring(0, threads.length() - 1));
+      nThreads = Math.multiplyExact(Runtime.getRuntime().availableProcessors(),
+          Integer.parseInt(threads.substring(0, threads.length() - 1)));
     } else {
       nThreads = Integer.parseInt(threads);
     }
-    if (nThreads < 1) {
-      throw new IllegalArgumentException("Threads value cannot be less than 1");
+    if (nThreads < 0) {
+      throw new IllegalArgumentException("Threads value cannot be less than 0");
     }
     return nThreads;
   }

@@ -80,8 +80,8 @@ public class TabletManagementScanner implements ClosableIterator<TabletManagemen
         throw new IllegalStateException(
             "InvalidTabletHostingRequestException raised when using LocationNeed.NOT_REQUIRED");
       }
-      int numThreads = Math.min(numLocations,
-          context.getConfiguration().getCount(Property.MANAGER_TABLET_GROUP_WATCHER_SCAN_THREADS));
+      int numThreads = Math.min(numLocations, context.getConfiguration()
+          .getThreadCount(Property.MANAGER_TABLET_GROUP_WATCHER_SCAN_THREADS));
       numThreads = Math.max(1, numThreads);
       mdScanner = context.createBatchScanner(tableName, Authorizations.EMPTY, numThreads);
     } catch (TableNotFoundException e) {
