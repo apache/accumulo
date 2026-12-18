@@ -95,18 +95,21 @@ public class DeleteRows extends AbstractFateOperation {
           tabletMetadata.getFiles()
               .forEach(file -> gcCandidates.add(GcCandidate.forTabletFile(file)));
         } else {
-          // tablet partially overlaps delete range, need to insert gc candidates for any fenced
-          // files that are completely inside the delete range
+          // Tablet partially overlaps delete range, need to insert gc candidates for any fenced
+          // files that are completely inside the delete range. Any fenced file that overlaps one of
+          // the following ranges should be kept.
           final List<Range> ranges = createRangesForDeletion(fateId, tabletMetadata, range);
           Preconditions.checkState(!ranges.isEmpty(),
               "No ranges found that overlap deletion range.");
+
           for (var file : tabletMetadata.getFiles()) {
-            for (Range fenced : ranges) {
-              if (file.hasRange() && file.getRange().clip(fenced, true) == null) {
-                // this fenced file falls completely inside the delete range so insert a gc
-                // candidate
-                gcCandidates.add(GcCandidate.forTabletFile(file));
-              }
+            boolean allDisjoint = ranges.stream()
+                .allMatch(fenced -> file.hasRange() && file.getRange().clip(fenced, true) == null);
+
+            if (allDisjoint) {
+              // This file does not overlap any of the ranges, therefore it falls completely in the
+              // delete range.
+              gcCandidates.add(GcCandidate.forTabletFile(file));
             }
           }
         }
