@@ -24,7 +24,6 @@ import static org.apache.accumulo.core.util.LazySingletons.GSON;
 
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
-import java.nio.charset.CharsetDecoder;
 import java.util.AbstractMap.SimpleImmutableEntry;
 import java.util.EnumSet;
 import java.util.Map.Entry;
@@ -52,7 +51,6 @@ import org.apache.zookeeper.KeeperException;
  */
 public class RootTabletMetadata {
 
-  private static final CharsetDecoder UTF8_error_detecting_decoder = UTF_8.newDecoder();
   private static final Predicate<Entry<String,TreeMap<String,String>>> isLocationCF = e -> {
     String fam = e.getKey();
     return fam.equals(CurrentLocationColumnFamily.STR_NAME)
@@ -109,7 +107,7 @@ public class RootTabletMetadata {
    */
   private static String bytesToUtf8(byte[] byteSequence) {
     try {
-      return UTF8_error_detecting_decoder.decode(ByteBuffer.wrap(byteSequence)).toString();
+      return UTF_8.newDecoder().decode(ByteBuffer.wrap(byteSequence)).toString();
     } catch (CharacterCodingException e) {
       throw new IllegalArgumentException(e);
     }

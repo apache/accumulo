@@ -40,6 +40,7 @@ import org.apache.accumulo.core.util.Pair;
 import org.apache.hadoop.io.Text;
 
 import com.google.common.base.Preconditions;
+import com.google.common.net.HostAndPort;
 
 /**
  * Describes the table schema used for metadata tables
@@ -625,6 +626,30 @@ public class MetadataSchema {
   }
 
   /**
+   * Holds names of bulk external directories that are reserved
+   */
+  public static class BulkExtDirSection {
+    private static final Section section =
+        new Section(RESERVED_PREFIX + "bedr", true, RESERVED_PREFIX + "beds", false);
+
+    public static Range getRange() {
+      return section.getRange();
+    }
+
+    public static String getRowPrefix() {
+      return section.getRowPrefix();
+    }
+
+    public static String prefix(String dirName) {
+      Preconditions.checkArgument(!dirName.contains("/"));
+      return getRowPrefix() + dirName;
+    }
+
+    public static final ColumnFQ ID_COL = new ColumnFQ(new Text("fate"), new Text("id"));
+
+  }
+
+  /**
    * Holds information about compactions that were deleted from tablets metadata by split or merge
    * operations. These may still be running and may have tmp files that need to be cleaned up.
    */
@@ -642,18 +667,24 @@ public class MetadataSchema {
 
     public static Ample.OrphanedCompaction decodeRow(String row) {
       String[] fields = row.split("#");
-      Preconditions.checkArgument(fields.length == 4);
+      Preconditions.checkArgument(fields.length == 5);
       Preconditions.checkArgument(getRowPrefix().equals(fields[0]));
       return new Ample.OrphanedCompaction(ExternalCompactionId.from(fields[1]),
-          TableId.of(fields[2]), fields[3]);
+          TableId.of(fields[2]), HostAndPort.fromString(fields[3]), fields[4]);
     }
 
     public static String encodeRow(Ample.OrphanedCompaction rc) {
       // put the compaction id first in the row because its uuid will spread out nicely and avoid
       // hot spotting
       return getRowPrefix() + "#" + rc.id().canonical() + "#" + rc.table().canonical() + "#"
-          + rc.dir();
+          + rc.compactor().toString() + "#" + rc.outputFile();
 
+    }
+
+    public static Mutation mutation(Ample.OrphanedCompaction rc) {
+      Mutation m = new Mutation(encodeRow(rc));
+      m.put("", "", "");
+      return m;
     }
   }
 }

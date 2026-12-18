@@ -38,10 +38,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Collection;
-import java.util.List;
 import java.util.Map;
 import java.util.concurrent.LinkedBlockingQueue;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.DoublePredicate;
 
 import org.apache.accumulo.core.client.Accumulo;
@@ -55,7 +53,6 @@ import org.apache.accumulo.core.metadata.schema.TabletsMetadata;
 import org.apache.accumulo.core.metrics.MetricsInfo;
 import org.apache.accumulo.core.spi.metrics.LoggingMeterRegistryFactory;
 import org.apache.accumulo.core.util.compaction.ExternalCompactionUtil;
-import org.apache.accumulo.core.util.threads.Threads;
 import org.apache.accumulo.minicluster.ServerType;
 import org.apache.accumulo.miniclusterImpl.MiniAccumuloConfigImpl;
 import org.apache.accumulo.miniclusterImpl.ProcessReference;
@@ -143,22 +140,7 @@ public class ExternalCompactionMetricsIT extends SharedMiniClusterBase {
       writeData(client, table2);
 
       final LinkedBlockingQueue<Metric> queueMetrics = new LinkedBlockingQueue<>();
-      final AtomicBoolean shutdownTailer = new AtomicBoolean(false);
-
-      Thread thread = Threads.createNonCriticalThread("metric-tailer", () -> {
-        while (!shutdownTailer.get()) {
-          List<String> statsDMetrics = sink.getLines();
-          for (String s : statsDMetrics) {
-            if (shutdownTailer.get()) {
-              break;
-            }
-            if (s.startsWith("accumulo.compaction.")) {
-              queueMetrics.add(TestStatsDSink.parseStatsDMetric(s));
-            }
-          }
-        }
-      });
-      thread.start();
+      var tailer = sink.tail("accumulo.compaction.", queueMetrics::add);
 
       compact(client, table1, 7, "DCQ1", false);
       compact(client, table2, 13, "DCQ2", false);
@@ -214,8 +196,7 @@ public class ExternalCompactionMetricsIT extends SharedMiniClusterBase {
             sawDCQ1_0, sawDCQ2_0, minDCQ1, maxDCQ1, avgDCQ1, timerDCQ1);
       }
 
-      shutdownTailer.set(true);
-      thread.join();
+      tailer.close();
 
       // Wait for all external compactions to complete
       Wait.waitFor(() -> {

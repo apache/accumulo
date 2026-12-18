@@ -21,6 +21,7 @@ package org.apache.accumulo.core.client;
 import static com.google.common.base.Preconditions.checkArgument;
 import static java.util.Objects.requireNonNull;
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
+import static org.apache.accumulo.core.conf.ClientProperty.CONDITIONAL_WRITER_MAX_MEMORY;
 import static org.apache.accumulo.core.conf.ClientProperty.CONDITIONAL_WRITER_THREADS_MAX;
 import static org.apache.accumulo.core.conf.ClientProperty.CONDITIONAL_WRITER_TIMEOUT_MAX;
 
@@ -28,6 +29,8 @@ import java.util.concurrent.TimeUnit;
 
 import org.apache.accumulo.core.conf.ConfigurationTypeHelper;
 import org.apache.accumulo.core.security.Authorizations;
+
+import com.google.common.base.Preconditions;
 
 /**
  * @since 1.6.0
@@ -43,6 +46,7 @@ public class ConditionalWriterConfig {
   private Authorizations auths = null;
   private Durability durability = null;
   private String classLoaderContext = null;
+  private Long maxMemory = null;
 
   /**
    * A set of authorization labels that will be checked against the column visibility of each key in
@@ -187,6 +191,29 @@ public class ConditionalWriterConfig {
   }
 
   /**
+   * Sets the maximum amount of memory a conditional writer can use to buffer mutations.
+   *
+   * @since 4.0.0
+   */
+  public void setMaxMemory(long maxMemory) {
+    Preconditions.checkArgument(maxMemory > 0, "Illegal max memory amount %s", maxMemory);
+    this.maxMemory = maxMemory;
+  }
+
+  /**
+   * @return the configured max memory a conditional writer can use to buffer mutations
+   * @since 4.0.0
+   */
+  public long getMaxMemory() {
+    if (maxMemory == null) {
+      return ConfigurationTypeHelper
+          .getFixedMemoryAsBytes(CONDITIONAL_WRITER_MAX_MEMORY.getDefaultValue());
+    }
+
+    return maxMemory;
+  }
+
+  /**
    * Merge this ConditionalWriterConfig with another. If config is set in both, preference will be
    * given to this config.
    *
@@ -200,6 +227,7 @@ public class ConditionalWriterConfig {
     result.maxWriteThreads = merge(this.maxWriteThreads, other.maxWriteThreads);
     result.durability = merge(this.durability, other.durability);
     result.auths = merge(this.auths, other.auths);
+    result.maxMemory = merge(this.maxMemory, other.maxMemory);
     return result;
   }
 

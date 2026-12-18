@@ -358,19 +358,19 @@ public class InformationFetcher implements RemovalListener<ServerId,MetricRespon
 
   class RunningCompactionFetcher implements UpdateTask<Void> {
 
+    private final ServerId server;
     private final SystemInformation summary;
-    private final ThreadPoolExecutor executor;
 
-    public RunningCompactionFetcher(SystemInformation summary, ThreadPoolExecutor executor) {
+    public RunningCompactionFetcher(ServerId server, SystemInformation summary) {
+      this.server = server;
       this.summary = summary;
-      this.executor = executor;
     }
 
     @Override
     public int hashCode() {
       final int prime = 31;
       int result = 1;
-      result = prime * result + Objects.hash(getType());
+      result = prime * result + Objects.hash(getType(), server);
       return result;
     }
 
@@ -386,7 +386,7 @@ public class InformationFetcher implements RemovalListener<ServerId,MetricRespon
         return false;
       }
       RunningCompactionFetcher other = (RunningCompactionFetcher) obj;
-      return Objects.equals(getType(), other.getType());
+      return Objects.equals(getType(), other.getType()) && Objects.equals(server, other.server);
     }
 
     @Override
@@ -411,12 +411,15 @@ public class InformationFetcher implements RemovalListener<ServerId,MetricRespon
 
     @Override
     public void run() {
+      final HostAndPort address = HostAndPort.fromParts(server.getHost(), server.getPort());
       try {
-        List<ServerId> failures = ExternalCompactionUtil.getCompactionsRunningOnCompactors(ctx,
-            executor, (t) -> summary.processExternalCompaction(t));
-        summary.getProblemHosts().addAll(failures);
+        var tec = ExternalCompactionUtil.getRunningCompaction(address, ctx);
+        if (tec != null) {
+          summary.processExternalCompaction(tec);
+        }
       } catch (Exception e) {
-        LOG.warn("Error gathering running compaction information.", e);
+        summary.getProblemHosts().add(server);
+        LOG.warn("Error gathering running compaction information from server: {}", address, e);
       }
     }
   }
@@ -873,14 +876,14 @@ public class InformationFetcher implements RemovalListener<ServerId,MetricRespon
             ActiveScansFetcher asf = new ActiveScansFetcher(this.ctx, server, summary);
             Future<?> asff = this.pool.submit(asf);
             futures.add(new UpdateTaskFuture(asff, asf));
+          } else if (server.getType() == Type.COMPACTOR) {
+            // Fetch external compaction information from the Compactors
+            RunningCompactionFetcher rcf = new RunningCompactionFetcher(server, summary);
+            Future<?> rcff = this.pool.submit(rcf);
+            futures.add(new UpdateTaskFuture(rcff, rcf));
           }
         }
       }
-
-      // Fetch external compaction information from the Compactors
-      RunningCompactionFetcher rcf = new RunningCompactionFetcher(summary, pool);
-      Future<?> rcff = this.pool.submit(rcf);
-      futures.add(new UpdateTaskFuture(rcff, rcf));
 
       final TabletMetadata rootTabletMetadata =
           new RootTabletMetadata(new String(ctx.getZooCache().get(RootTable.ZROOT_TABLET), UTF_8))

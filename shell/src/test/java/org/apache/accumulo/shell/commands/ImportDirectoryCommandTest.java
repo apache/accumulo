@@ -76,6 +76,7 @@ public class ImportDirectoryCommandTest {
     expect(cli.hasOption("t")).andReturn(false).once();
     // no -i option supplied
     expect(cli.hasOption("i")).andReturn(false).once();
+    expect(cli.hasOption('p')).andReturn(false).once();
     expect(shellState.getTableName()).andReturn("tablename").once();
 
     expect(cli.getArgs()).andReturn(cliArgs).atLeastOnce();
@@ -89,6 +90,7 @@ public class ImportDirectoryCommandTest {
     expect(bulkImport.to("tablename")).andReturn(bulkImport).once();
     expect(bulkImport.tableTime(false)).andReturn(bulkImport).once();
     expect(bulkImport.ignoreEmptyDir(false)).andReturn(bulkImport).once();
+    expect(bulkImport.useFilesInPlace(false)).andReturn(bulkImport).once();
     bulkImport.load();
     expectLastCall().once();
 
@@ -109,6 +111,7 @@ public class ImportDirectoryCommandTest {
     expect(cli.hasOption("i")).andReturn(true).once();
     // -t option specified, table is from option
     expect(cli.hasOption("t")).andReturn(true).once();
+    expect(cli.hasOption('p')).andReturn(false).once();
     expect(cli.getOptionValue("t")).andReturn("passedName").once();
     expect(tableOperations.exists("passedName")).andReturn(true).once();
 
@@ -122,6 +125,7 @@ public class ImportDirectoryCommandTest {
     expect(bulkImport.to("passedName")).andReturn(bulkImport).once();
     expect(bulkImport.tableTime(false)).andReturn(bulkImport).once();
     expect(bulkImport.ignoreEmptyDir(true)).andReturn(bulkImport).once();
+    expect(bulkImport.useFilesInPlace(false)).andReturn(bulkImport).once();
     bulkImport.load();
     expectLastCall().once();
 

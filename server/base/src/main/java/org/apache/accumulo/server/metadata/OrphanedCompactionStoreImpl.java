@@ -84,11 +84,7 @@ public class OrphanedCompactionStoreImpl implements Ample.OrphanedCompactionStor
 
   @Override
   public void add(Collection<Ample.OrphanedCompaction> orphanedCompactions) {
-    write(orphanedCompactions, oc -> {
-      Mutation m = new Mutation(OrphanedCompactionSection.encodeRow(oc));
-      m.put("", "", "");
-      return m;
-    });
+    write(orphanedCompactions, OrphanedCompactionSection::mutation);
 
   }
 

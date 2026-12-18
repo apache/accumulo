@@ -16,14 +16,20 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-package org.apache.accumulo.core.rpc.clients;
+package org.apache.accumulo.core.file.streams;
 
-import org.apache.accumulo.core.gc.thrift.GCMonitorService.Client;
+import java.io.DataInputStream;
 
-public class GCMonitorServiceThriftClient extends ThriftClientTypes<Client> {
+import org.apache.hadoop.fs.Seekable;
 
-  GCMonitorServiceThriftClient(String serviceName) {
-    super(serviceName, new Client.Factory());
+/**
+ * A wrapper converting a {@link Seekable} {@code InputStream} into a {@code Seekable}
+ * {@link DataInputStream} that increments seek and read Timers. This is intended to be used for
+ * testing only.
+ */
+public class LoggingSeekableDataInputStream extends SeekableDataInputStream {
+
+  public LoggingSeekableDataInputStream(LoggingFilterInputStream stream) {
+    super(stream);
   }
-
 }

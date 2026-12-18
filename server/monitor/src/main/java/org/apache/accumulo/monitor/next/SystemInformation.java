@@ -1425,9 +1425,9 @@ public class SystemInformation {
             if (mr != null) {
               for (final ByteBuffer binary : mr.getMetrics()) {
                 fm = FMetric.getRootAsFMetric(binary, fm);
-                final String metricName = flatbuffer.name();
+                final String metricName = fm.name();
                 if (metricName.equals(Metric.COMPACTOR_MAJC_IN_PROGRESS.getName())) {
-                  if (getMetricValue(flatbuffer).longValue() == 1) {
+                  if (getMetricValue(fm).longValue() == 0) {
                     idleCompactors++;
                   }
                   break;
@@ -1437,7 +1437,7 @@ public class SystemInformation {
           }
           if (idleCompactors > 0) {
             addAlert(High, Resource, "Compactor group " + rg + " has queued jobs and "
-                + idleCompactors + " compactors.");
+                + idleCompactors + " idle compactors.");
           }
         }
       }

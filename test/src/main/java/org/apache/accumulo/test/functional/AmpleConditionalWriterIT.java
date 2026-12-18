@@ -1569,7 +1569,8 @@ public class AmpleConditionalWriterIT extends SharedMiniClusterBase {
 
     var tabletMeta1 = TabletMetadata.builder(e1).build(UNSPLITTABLE);
     // require the UNSPLITTABLE column to be absent when it is absent
-    var usm1 = UnSplittableMetadata.toUnSplittable(e1, 1000, 100000, 32, Set.of());
+    var usm1 = UnSplittableMetadata.toUnSplittable(e1, 1000, 100000, 32, Set.of(),
+        UnSplittableMetadata.Reason.NO_SPLIT_POINTS);
 
     try (var ctmi = context.getAmple().conditionallyMutateTablets()) {
       ctmi.mutateTablet(e1).requireAbsentOperation().requireSame(tabletMeta1, UNSPLITTABLE)
@@ -1577,7 +1578,7 @@ public class AmpleConditionalWriterIT extends SharedMiniClusterBase {
       assertEquals(Status.ACCEPTED, ctmi.process().get(e1).getStatus());
     }
     var tabletMeta2 = context.getAmple().readTablet(e1);
-    assertEquals(usm1.toBase64(), tabletMeta2.getUnSplittable().toBase64());
+    assertEquals(usm1.toValue(), tabletMeta2.getUnSplittable().toValue());
 
     // require the UNSPLITTABLE column to be absent when it is not absent
     try (var ctmi = context.getAmple().conditionallyMutateTablets()) {
@@ -1585,9 +1586,10 @@ public class AmpleConditionalWriterIT extends SharedMiniClusterBase {
           .deleteUnSplittable().submit(tm -> false);
       assertEquals(Status.REJECTED, ctmi.process().get(e1).getStatus());
     }
-    assertEquals(usm1.toBase64(), context.getAmple().readTablet(e1).getUnSplittable().toBase64());
+    assertEquals(usm1.toValue(), context.getAmple().readTablet(e1).getUnSplittable().toValue());
 
-    var usm2 = UnSplittableMetadata.toUnSplittable(e1, 1001, 100001, 33, Set.of());
+    var usm2 = UnSplittableMetadata.toUnSplittable(e1, 1001, 100001, 33, Set.of(),
+        UnSplittableMetadata.Reason.NO_SPLIT_POINTS);
     var tabletMeta3 = TabletMetadata.builder(e1).setUnSplittable(usm2).build(UNSPLITTABLE);
     // require the UNSPLITTABLE column to be usm2 when it is actually usm1
     try (var ctmi = context.getAmple().conditionallyMutateTablets()) {
@@ -1595,7 +1597,7 @@ public class AmpleConditionalWriterIT extends SharedMiniClusterBase {
           .deleteUnSplittable().submit(tm -> false);
       assertEquals(Status.REJECTED, ctmi.process().get(e1).getStatus());
     }
-    assertEquals(usm1.toBase64(), context.getAmple().readTablet(e1).getUnSplittable().toBase64());
+    assertEquals(usm1.toValue(), context.getAmple().readTablet(e1).getUnSplittable().toValue());
 
     // require the UNSPLITTABLE column to be usm1 when it is actually usm1
     try (var ctmi = context.getAmple().conditionallyMutateTablets()) {

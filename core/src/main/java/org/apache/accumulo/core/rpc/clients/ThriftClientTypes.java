@@ -43,8 +43,6 @@ public abstract class ThriftClientTypes<C extends TServiceClient> {
 
   public static final FateThriftClient FATE = new FateThriftClient("fate");
 
-  public static final GCMonitorServiceThriftClient GC = new GCMonitorServiceThriftClient("gc");
-
   public static final ManagerThriftClient MANAGER = new ManagerThriftClient("mgr");
 
   public static final TabletServerThriftClient TABLET_SERVER =

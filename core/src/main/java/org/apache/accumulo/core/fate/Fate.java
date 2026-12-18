@@ -19,6 +19,7 @@
 package org.apache.accumulo.core.fate;
 
 import static java.util.concurrent.TimeUnit.SECONDS;
+import static org.apache.accumulo.core.util.LazySingletons.GSON;
 import static org.apache.accumulo.core.util.threads.ThreadPoolNames.META_DEAD_RESERVATION_CLEANER_POOL;
 import static org.apache.accumulo.core.util.threads.ThreadPoolNames.USER_DEAD_RESERVATION_CLEANER_POOL;
 
@@ -54,7 +55,7 @@ import org.slf4j.LoggerFactory;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Preconditions;
 import com.google.common.collect.Sets;
-import com.google.gson.JsonParser;
+import com.google.gson.reflect.TypeToken;
 
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 
@@ -290,22 +291,45 @@ public class Fate<T> extends FateClient<T> {
   public static Map<Set<FateOperation>,Map.Entry<String,Integer>>
       getPoolConfigurations(AccumuloConfiguration conf, FateInstanceType type) {
     Map<Set<FateOperation>,Map.Entry<String,Integer>> poolConfigs = new HashMap<>();
-    final var json = JsonParser.parseString(conf.get(getFateConfigProp(type))).getAsJsonObject();
+    final var prop = getFateConfigProp(type);
+
+    var typeToken = new TypeToken<Map<String,Map<String,Integer>>>() {};
+    final var json = GSON.get().fromJson(conf.get(prop), typeToken);
+
+    String starName = null;
+    Integer starThreads = null;
 
     for (var entry : json.entrySet()) {
       String fateExecutorName = entry.getKey();
-      var poolConfig = entry.getValue().getAsJsonObject().entrySet().iterator().next();
-      String fateOpsStr = poolConfig.getKey();
-      int poolSize = poolConfig.getValue().getAsInt();
-      String[] fateOpsStrArr = fateOpsStr.split(",");
-      Set<FateOperation> fateOpsSet = Arrays.stream(fateOpsStrArr).map(FateOperation::valueOf)
-          .collect(Collectors.toCollection(TreeSet::new));
+      Map<String,Integer> poolConfig = entry.getValue();
+      var onlyEntry = poolConfig.entrySet().iterator().next();
+      String fateOpsStr = onlyEntry.getKey();
+      int poolSize = onlyEntry.getValue();
+      if (fateOpsStr.trim().equals("*")) {
+        starName = fateExecutorName;
+        starThreads = poolSize;
+      } else {
+        String[] fateOpsStrArr = fateOpsStr.split(",");
+        TreeSet<FateOperation> fateOpsSet = Arrays.stream(fateOpsStrArr).map(FateOperation::valueOf)
+            .collect(Collectors.toCollection(TreeSet::new));
 
-      poolConfigs.put(fateOpsSet,
-          new AbstractMap.SimpleImmutableEntry<>(fateExecutorName, poolSize));
+        poolConfigs.put(Collections.unmodifiableSortedSet(fateOpsSet),
+            new AbstractMap.SimpleImmutableEntry<>(fateExecutorName, poolSize));
+      }
     }
 
-    return poolConfigs;
+    if (starName != null) {
+      Set<FateOperation> starOps = EnumSet.noneOf(FateOperation.class);
+      switch (type) {
+        case USER -> starOps.addAll(FateOperation.getAllUserFateOps());
+        case META -> starOps.addAll(FateOperation.getAllMetaFateOps());
+      }
+      poolConfigs.keySet().forEach(starOps::removeAll);
+      Set<FateOperation> fateOpsSet = Collections.unmodifiableSortedSet(new TreeSet<>(starOps));
+      poolConfigs.put(fateOpsSet, new AbstractMap.SimpleImmutableEntry<>(starName, starThreads));
+    }
+
+    return Collections.unmodifiableMap(poolConfigs);
   }
 
   protected AtomicBoolean getKeepRunning() {

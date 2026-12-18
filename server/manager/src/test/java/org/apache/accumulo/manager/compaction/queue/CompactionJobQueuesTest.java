@@ -19,12 +19,12 @@
 package org.apache.accumulo.manager.compaction.queue;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.Executors;
@@ -48,11 +48,53 @@ import org.junit.jupiter.api.Test;
 
 public class CompactionJobQueuesTest {
 
+  private CompactableFile newFile(int file) throws URISyntaxException {
+    return new CompactableFileImpl(new URI("file://accumulo/tables//123/t-0/f" + file), 100, 100);
+  }
+
   private CompactionJob newJob(short prio, int file, ResourceGroupId cgi)
       throws URISyntaxException {
-    Collection<CompactableFile> files = List
-        .of(new CompactableFileImpl(new URI("file://accumulo/tables//123/t-0/f" + file), 100, 100));
-    return new CompactionJobImpl(prio, cgi, files, CompactionKind.SYSTEM);
+    return new CompactionJobImpl(prio, cgi, List.of(newFile(file)), CompactionKind.SYSTEM);
+  }
+
+  // function to always add jobs with the same priority in the same order
+  private List<CompactableFile> addSamePrio(CompactionJobQueues jobQueues, int num)
+      throws Exception {
+    var tid = TableId.of("1");
+
+    var cg1 = ResourceGroupId.of("CG1");
+
+    jobQueues.setAllowedGroups(Set.of(cg1));
+
+    jobQueues.beginFullScan(DataLevel.USER);
+    for (int i = 1; i <= num; i++) {
+      jobQueues.add(new KeyExtent(tid, new Text("c" + i), new Text("a" + i)),
+          List.of(newJob((short) 3, i, cg1)));
+    }
+    jobQueues.endFullScan(DataLevel.USER);
+
+    List<CompactableFile> files = new ArrayList<>();
+    while (jobQueues.getQueuedJobCount() > 0) {
+      files.add(jobQueues.poll(cg1).getFiles().iterator().next());
+    }
+
+    assertEquals(num, files.size());
+    assertEquals(num, Set.copyOf(files).size());
+    return files;
+  }
+
+  @Test
+  public void testSamePrio() throws Exception {
+    // test to ensure jobs with the same priority are randomly sorted
+    CompactionJobQueues jobQueues = new CompactionJobQueues(1000000);
+
+    final int numToAdd = 100;
+    var files1 = addSamePrio(jobQueues, numToAdd);
+    var files2 = addSamePrio(jobQueues, numToAdd);
+
+    // the two list should have the same content in different order
+    assertNotEquals(files1, files2);
+    assertEquals(Set.copyOf(files1), Set.copyOf(files2));
   }
 
   @Test

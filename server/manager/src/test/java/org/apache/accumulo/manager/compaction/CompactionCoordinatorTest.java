@@ -132,12 +132,12 @@ public class CompactionCoordinatorTest {
     @Override
     protected CompactionMetadata reserveCompaction(ResolvedCompactionJob rcJob,
         String compactorAddress, ExternalCompactionId externalCompactionId) {
-      return createExternalCompactionMetadata(rcJob, compactorAddress, externalCompactionId);
+      return createExternalCompactionMetadata(rcJob, compactorAddress);
     }
 
     @Override
     protected CompactionMetadata createExternalCompactionMetadata(ResolvedCompactionJob job,
-        String compactorAddress, ExternalCompactionId externalCompactionId) {
+        String compactorAddress) {
       FateInstanceType type = FateInstanceType.fromTableId(job.getExtent().tableId());
       FateId fateId = FateId.from(type, UUID.randomUUID());
       return new CompactionMetadata(job.getJobFiles(),
@@ -151,7 +151,7 @@ public class CompactionCoordinatorTest {
         Optional<CompactionConfig> compactionConfig) {
       return new TExternalCompactionJob(externalCompactionId, rcJob.getExtent().toThrift(),
           List.of(), SystemIteratorUtil.toIteratorConfig(List.of()),
-          ecm.getCompactTmpName().getNormalizedPathStr(), ecm.getPropagateDeletes(),
+          ecm.getOutputFile().getNormalizedPathStr(), ecm.getPropagateDeletes(),
           TCompactionKind.valueOf(ecm.getKind().name()),
           FateId.from(FateInstanceType.fromTableId(rcJob.getExtent().tableId()), UUID.randomUUID())
               .toThrift(),

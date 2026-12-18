@@ -18,15 +18,19 @@
  */
 package org.apache.accumulo.manager.compaction.coordinator;
 
+import static org.apache.accumulo.core.metadata.schema.TabletMetadata.ColumnType.ECOMP;
+
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
-import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -34,11 +38,13 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import org.apache.accumulo.core.client.TableDeletedException;
 import org.apache.accumulo.core.conf.Property;
 import org.apache.accumulo.core.dataImpl.KeyExtent;
 import org.apache.accumulo.core.fate.FateClient;
 import org.apache.accumulo.core.fate.FateInstanceType;
 import org.apache.accumulo.core.fate.FateKey;
+import org.apache.accumulo.core.gc.GcCandidate;
 import org.apache.accumulo.core.metadata.schema.Ample;
 import org.apache.accumulo.core.metadata.schema.Ample.DataLevel;
 import org.apache.accumulo.core.metadata.schema.ExternalCompactionId;
@@ -50,10 +56,12 @@ import org.apache.accumulo.core.util.compaction.ExternalCompactionUtil;
 import org.apache.accumulo.core.util.threads.ThreadPools;
 import org.apache.accumulo.manager.tableOps.FateEnv;
 import org.apache.accumulo.server.ServerContext;
-import org.apache.accumulo.server.util.FindCompactionTmpFiles;
-import org.apache.hadoop.fs.Path;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+
+import com.google.common.collect.Maps;
+import com.google.common.collect.Sets;
+import com.google.common.net.HostAndPort;
 
 public class DeadCompactionDetector {
 
@@ -61,15 +69,116 @@ public class DeadCompactionDetector {
 
   private final ServerContext context;
   private final ScheduledThreadPoolExecutor schedExecutor;
-  private final ConcurrentHashMap<ExternalCompactionId,Long> deadCompactions;
   private final Function<FateInstanceType,FateClient<FateEnv>> fateClients;
+  private final Map<HostAndPort,Long> unresponsiveCounts = new ConcurrentHashMap<>();
 
   public DeadCompactionDetector(ServerContext context, ScheduledThreadPoolExecutor stpe,
       Function<FateInstanceType,FateClient<FateEnv>> fateClients) {
     this.context = context;
     this.schedExecutor = stpe;
-    this.deadCompactions = new ConcurrentHashMap<>();
     this.fateClients = fateClients;
+  }
+
+  private static void compactionsFailed(ServerContext ctx,
+      Map<ExternalCompactionId,KeyExtent> compactions, Set<HostAndPort> unresponsiveCompactors) {
+    // Need to process each level by itself because the conditional tablet mutator does not support
+    // mutating multiple data levels at the same time. Also the conditional tablet mutator does not
+    // support submitting multiple mutations for a single tablet, so need to group by extent.
+
+    Map<DataLevel,Map<KeyExtent,Set<ExternalCompactionId>>> groupedCompactions =
+        new EnumMap<>(DataLevel.class);
+
+    compactions.forEach((ecid, extent) -> {
+      groupedCompactions.computeIfAbsent(DataLevel.of(extent.tableId()), dl -> new HashMap<>())
+          .computeIfAbsent(extent, e -> new HashSet<>()).add(ecid);
+    });
+
+    groupedCompactions.forEach((dataLevel, levelCompactions) -> compactionFailedForLevel(ctx,
+        levelCompactions, unresponsiveCompactors));
+  }
+
+  private static void compactionFailedForLevel(ServerContext ctx,
+      Map<KeyExtent,Set<ExternalCompactionId>> compactions,
+      Set<HostAndPort> unresponsiveCompactors) {
+
+    // Insert GC candidates to clean up files for failed compactions. CompactionFailed is called
+    // from the Compactor when either a compaction fails or is cancelled and it's called from the
+    // DeadCompactionDetector. The DeadCompactionDetector can call this for compactions that are
+    // either dead or completed, it may see completed compactions as dead because of a race
+    // condition. For completed compactions, this should be a noop because completed compaction will
+    // not exist in tablet metadata. Must insert GC candidates before removing the compaction entry
+    // from metadata table. This ensures that in the event of process death that the dead compaction
+    // will be detected in the future and GC candidates will be inserted then.
+    try (var tablets = ctx.getAmple().readTablets()
+        .forTablets(compactions.keySet(), Optional.empty()).fetch(ECOMP).build()) {
+
+      Map<DataLevel,List<GcCandidate>> gcCandidates = new HashMap<>();
+      List<Ample.OrphanedCompaction> orphanedCompactions = new ArrayList<>();
+
+      for (TabletMetadata tm : tablets) {
+        var extent = tm.getExtent();
+        // the intersection is compactions that are failed and still exist in metadata
+        Sets.intersection(compactions.get(extent), tm.getExternalCompactions().keySet())
+            .forEach(ecid -> {
+              var compMeta = tm.getExternalCompactions().get(ecid);
+              if (unresponsiveCompactors
+                  .contains(HostAndPort.fromString(compMeta.getCompactorId()))) {
+                // When a compactor is unresponsive add an orphaned compaction entry because this
+                // will delay inserting the GC candidate until the compactor is responsive. This
+                // avoids the GC attempting to delete a file a compactor is working and the deletion
+                // failing or being a false positive.
+                orphanedCompactions
+                    .add(Ample.OrphanedCompaction.from(ecid, tm.getTableId(), compMeta));
+              } else {
+                var file = compMeta.getOutputFile().getNormalizedPathStr();
+                gcCandidates
+                    .computeIfAbsent(DataLevel.of(tm.getTableId()), tid -> new ArrayList<>())
+                    .add(GcCandidate.forTabletFile(file));
+              }
+            });
+      }
+
+      // write GC candidates to metadata table
+      gcCandidates.forEach(ctx.getAmple()::putGcFileAndDirCandidates);
+      ctx.getAmple().orphanedCompactions().add(orphanedCompactions);
+    }
+
+    try (var tabletsMutator = ctx.getAmple().conditionallyMutateTablets()) {
+      compactions.forEach((extent, ecids) -> {
+        try {
+          ctx.requireNotDeleted(extent.tableId());
+          var mutator = tabletsMutator.mutateTablet(extent).requireAbsentOperation();
+          ecids.forEach(mutator::requireCompaction);
+          ecids.forEach(mutator::deleteExternalCompaction);
+          mutator.submit(new Ample.RejectionHandler() {
+            @Override
+            public boolean callWhenTabletDoesNotExists() {
+              return true;
+            }
+
+            @Override
+            public boolean test(TabletMetadata tabletMetadata) {
+              return tabletMetadata == null
+                  || Collections.disjoint(tabletMetadata.getExternalCompactions().keySet(), ecids);
+            }
+
+          });
+        } catch (TableDeletedException e) {
+          log.warn("Table {} was deleted, unable to update metadata for compaction failure.",
+              extent.tableId());
+        }
+      });
+
+      tabletsMutator.process().forEach((extent, result) -> {
+        if (result.getStatus() != Ample.ConditionalResult.Status.ACCEPTED) {
+          // this should try again later when the dead compaction detector runs, lets log it in case
+          // its a persistent problem
+          if (log.isDebugEnabled()) {
+            log.debug("Unable to remove failed compaction {} {}", extent, compactions.get(extent));
+          }
+        }
+      });
+    }
   }
 
   private void detectDeadCompactions() {
@@ -132,10 +241,12 @@ public class DeadCompactionDetector {
      * compactors, then it could result in false positives. If compactors were queried before the
      * metadata table, then it could cause false positives.
      */
-    log.trace("Starting to look for dead compactions, deadCompactions.size():{}",
-        deadCompactions.size());
+    log.trace("Starting to look for dead compactions");
 
-    Map<ExternalCompactionId,KeyExtent> tabletCompactions = new HashMap<>();
+    record TabletCompaction(KeyExtent extent, ExternalCompactionId ecid, HostAndPort compactor) {
+    }
+
+    Map<ExternalCompactionId,TabletCompaction> tabletCompactions = new HashMap<>();
 
     // find what external compactions tablets think are running
     try (Stream<TabletMetadata> tabletsMetadata = Stream
@@ -147,8 +258,9 @@ public class DeadCompactionDetector {
             .build())
         .flatMap(TabletsMetadata::stream)) {
       tabletsMetadata.forEach(tm -> {
-        tm.getExternalCompactions().keySet().forEach(ecid -> {
-          tabletCompactions.put(ecid, tm.getExtent());
+        tm.getExternalCompactions().forEach((ecid, compactionMetadata) -> {
+          tabletCompactions.put(ecid, new TabletCompaction(tm.getExtent(), ecid,
+              HostAndPort.fromString(compactionMetadata.getCompactorId())));
         });
       });
     }
@@ -162,53 +274,70 @@ public class DeadCompactionDetector {
     }
 
     // Must get the set of running compactions after reading compaction ids from the metadata table
-    Set<ExternalCompactionId> running = null;
+    ExternalCompactionUtil.CompactorsRunningSet compactors;
     if (!orphanedCompactions.isEmpty() || !tabletCompactions.isEmpty()) {
-      running = ExternalCompactionUtil.getCompactionIdsRunningOnCompactors(context);
+      compactors = ExternalCompactionUtil.getCompactionIdsRunningOnCompactors(context);
+      // remove any compactors that are no longer unresponsive
+      unresponsiveCounts.keySet().retainAll(compactors.unresponsive());
+      // increment total times a compactor was unresponsive
+      compactors.unresponsive()
+          .forEach(hostAndPort -> unresponsiveCounts.merge(hostAndPort, 1L, Long::sum));
+    } else {
+      unresponsiveCounts.clear();
+      return;
     }
 
     // Delete any tmp files related to compaction metadata entries that were removed by split or
     // merge and are no longer running.
     if (!orphanedCompactions.isEmpty()) {
-      var runningSet = Objects.requireNonNull(running);
-      orphanedCompactions.removeIf(rc -> runningSet.contains(rc.id()));
-      Set<Path> tmpFilesToDelete = new HashSet<>();
-      orphanedCompactions.forEach(rc -> {
-        log.trace("attempting to find tmp files for removed compaction {}", rc);
-        FindCompactionTmpFiles.findTmpFiles(context, rc.table(), rc.dir(), Set.of(rc.id()),
-            tmpFilesToDelete::add);
+      var runningSet = Objects.requireNonNull(compactors.running());
+      // Orphaned compactions are inserted in the metadata table before the compaction is removed
+      // from tablet metadata. Want to ignore orphans that still have tablet metadata inorder to
+      // avoid inserting a gc candidate that may be removed as in use. Ignore orphans that are
+      // running or may be running in order to avoid deleting a file being written to as the delete
+      // may not be successful.
+      orphanedCompactions
+          .removeIf(rc -> runningSet.contains(rc.id()) || tabletCompactions.containsKey(rc.id())
+              || unresponsiveCounts.containsKey(rc.compactor()));
+
+      Map<DataLevel,List<Ample.OrphanedCompaction>> partitioned = orphanedCompactions.stream()
+          .collect(Collectors.groupingBy(oc -> DataLevel.of(oc.table())));
+      partitioned.forEach((dataLevel, ocs) -> {
+        var candidates =
+            ocs.stream().map(oc -> GcCandidate.forTabletFile(oc.outputFile())).toList();
+        context.getAmple().putGcFileAndDirCandidates(dataLevel, candidates);
       });
-      FindCompactionTmpFiles.deleteTempFiles(context, tmpFilesToDelete);
       context.getAmple().orphanedCompactions().delete(orphanedCompactions);
     }
 
-    if (tabletCompactions.isEmpty()) {
-      // Clear out dead compactions, tservers don't think anything is running
-      log.trace("Clearing the dead compaction map, no tablets have compactions running");
-      this.deadCompactions.clear();
-      // no need to look for dead compactions when tablets don't have anything recorded as running
-    } else {
-      log.trace("Read {} tablet compactions into memory from metadata table",
-          tabletCompactions.size());
+    if (!tabletCompactions.isEmpty()) {
       if (log.isTraceEnabled()) {
-        tabletCompactions.forEach((ecid, extent) -> log.trace("Saw {} for {}", ecid, extent));
+        log.trace("Read {} tablet compactions into memory from metadata table",
+            tabletCompactions.size());
+        tabletCompactions.values().forEach(tc -> log.trace("Saw {}", tc));
+        log.trace("Saw {} running compactions and {} unresponsive compactors",
+            compactors.running().size(), compactors.unresponsive().size());
+        compactors.running().forEach(ecid -> log.trace("running compaction :{}", ecid));
+        unresponsiveCounts.forEach(((hostAndPort, count) -> log
+            .trace("unresponsive compactor {} {}", count, hostAndPort)));
       }
-
-      // Remove from the dead map any compactions that the Tablet's
-      // do not think are running any more.
-      this.deadCompactions.keySet().retainAll(tabletCompactions.keySet());
 
       // Determine what compactions are currently running and remove those.
       //
       // In order for this overall algorithm to be correct and avoid race conditions, the compactor
       // must return ids covering the time period from before reservation until after commit. If the
       // ids do not cover this time period then legitimate running compactions could be canceled.
-      running.forEach(ecid -> {
-        if (tabletCompactions.remove(ecid) != null) {
-          log.debug("Ignoring compaction {} that is running on a compactor", ecid);
-        }
-        if (this.deadCompactions.remove(ecid) != null) {
-          log.debug("Removed {} from the dead compaction map, it's running on a compactor", ecid);
+      tabletCompactions.values().removeIf(tc -> {
+        if (compactors.running().contains(tc.ecid())) {
+          log.trace("Ignoring compaction {} that is running on a compactor", tc.ecid);
+          return true;
+        } else if (unresponsiveCounts.containsKey(tc.compactor)
+            && unresponsiveCounts.get(tc.compactor) <= 2) {
+          log.trace("Ignoring compaction {} that is on an unresponsive compactor {}", tc.ecid,
+              tc.compactor);
+          return true;
+        } else {
+          return false;
         }
       });
 
@@ -218,34 +347,22 @@ public class DeadCompactionDetector {
             .flatMap(fateClient -> fateClient.list(FateKey.FateKeyType.COMPACTION_COMMIT))) {
           keyStream.map(fateKey -> fateKey.getCompactionId().orElseThrow()).forEach(ecid -> {
             if (tabletCompactions.remove(ecid) != null) {
-              log.debug("Ignoring compaction {} that is committing in a fate", ecid);
-            }
-            if (this.deadCompactions.remove(ecid) != null) {
-              log.debug("Removed {} from the dead compaction map, it's committing in fate", ecid);
+              log.trace("Ignoring compaction {} that is committing in fate", ecid);
             }
           });
         }
       }
 
-      log.trace("deadCompactions.size() after removals {}", deadCompactions.size());
-      tabletCompactions.forEach((ecid, extent) -> {
-        log.info("Possible dead compaction detected {} {}", ecid, extent);
-        this.deadCompactions.merge(ecid, 1L, Long::sum);
-      });
-      log.trace("deadCompactions.size() after additions {}", deadCompactions.size());
-
       // Everything left in tabletCompactions is no longer running anywhere and should be failed.
       // Its possible that a compaction committed while going through the steps above, if so then
       // that is ok and marking it failed will end up being a no-op.
-      Set<ExternalCompactionId> toFail =
-          this.deadCompactions.entrySet().stream().filter(e -> e.getValue() > 2)
-              .map(e -> e.getKey()).collect(Collectors.toCollection(TreeSet::new));
-      tabletCompactions.keySet().retainAll(toFail);
-      tabletCompactions.forEach((ecid, extent) -> {
-        log.warn("Compaction believed to be dead, failing it: id: {}, extent: {}", ecid, extent);
+      tabletCompactions.values().forEach(tc -> {
+        log.info("Compaction believed to be dead, failing it: {}", tc);
       });
-      CompactionCoordinator.compactionsFailed(context, tabletCompactions);
-      this.deadCompactions.keySet().removeAll(toFail);
+      compactionsFailed(context,
+          Maps.transformValues(tabletCompactions, tc -> tc == null ? null : tc.extent),
+          unresponsiveCounts.keySet());
+      log.trace("Finished looking for dead compactions");
     }
   }
 
