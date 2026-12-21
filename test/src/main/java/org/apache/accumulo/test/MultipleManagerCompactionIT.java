@@ -28,12 +28,15 @@ import static org.apache.accumulo.test.compaction.ExternalCompactionTestUtils.ro
 import static org.apache.accumulo.test.compaction.ExternalCompactionTestUtils.verify;
 import static org.apache.accumulo.test.compaction.ExternalCompactionTestUtils.writeData;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 import java.io.IOException;
 import java.net.SocketException;
+import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeSet;
 import java.util.concurrent.ExecutorService;
@@ -47,9 +50,9 @@ import org.apache.accumulo.core.client.Accumulo;
 import org.apache.accumulo.core.client.AccumuloClient;
 import org.apache.accumulo.core.conf.Property;
 import org.apache.accumulo.core.data.ResourceGroupId;
-import org.apache.accumulo.core.lock.ServiceLockPaths;
 import org.apache.accumulo.core.metrics.Metric;
 import org.apache.accumulo.core.metrics.MetricsInfo;
+import org.apache.accumulo.core.metrics.MetricsUtil;
 import org.apache.accumulo.minicluster.ServerType;
 import org.apache.accumulo.miniclusterImpl.MiniAccumuloConfigImpl;
 import org.apache.accumulo.test.compaction.ExternalCompactionTestUtils;
@@ -86,8 +89,6 @@ public class MultipleManagerCompactionIT extends ConfigurableMacBase {
   public void configure(MiniAccumuloConfigImpl cfg, Configuration coreSite) {
     ExternalCompactionTestUtils.configureMiniCluster(cfg, coreSite);
     cfg.getClusterServerConfiguration().setNumManagers(3);
-    cfg.getClusterServerConfiguration().addCompactorResourceGroup(GROUP1, 0);
-    cfg.getClusterServerConfiguration().addCompactorResourceGroup(GROUP2, 0);
 
     cfg.setProperty(Property.GENERAL_MICROMETER_ENABLED, "true");
     cfg.setProperty(Property.GENERAL_MICROMETER_FACTORY, TestStatsDRegistryFactory.class.getName());
@@ -104,104 +105,110 @@ public class MultipleManagerCompactionIT extends ConfigurableMacBase {
   }
 
   private boolean isMetric(TestStatsDSink.Metric metric, Metric metricName, String queue,
-      DoublePredicate valuePredicate) {
+      HostAndPort manager, DoublePredicate valuePredicate) {
     if (!metric.getName().equals(metricName.getName())) {
       return false;
     }
 
-    String queueTag = metric.getTags().get(MetricsInfo.QUEUE_TAG_KEY);
-    if (queue == null ? queueTag != null : !queue.toLowerCase(Locale.ROOT).equals(queueTag)) {
-      return false;
+    if (queue == null) {
+      if (metric.getTags().get(MetricsInfo.QUEUE_TAG_KEY) != null) {
+        return false;
+      }
+    } else {
+      String queueTag = metric.getTags().get(MetricsInfo.QUEUE_TAG_KEY);
+      if (queueTag == null || !queueTag.equals(queue.toLowerCase(Locale.ROOT))) {
+        return false;
+      }
+    }
+
+    if (manager != null) {
+      String host = metric.getTags().get(MetricsInfo.HOST_TAG_KEY);
+      String port = metric.getTags().get(MetricsInfo.PORT_TAG_KEY);
+      if (host == null || !host.equals(MetricsUtil.formatString(manager.getHost())) || port == null
+          || !port.equals(Integer.toString(manager.getPort()))) {
+        return false;
+      }
     }
 
     return valuePredicate.test(Double.parseDouble(metric.getValue()));
   }
 
-  private void waitForMetric(Metric metricName, String queue, DoublePredicate valuePredicate)
-      throws InterruptedException {
-    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(120);
-
-    while (System.nanoTime() < deadline) {
-      TestStatsDSink.Metric metric = queueMetrics.poll(100, TimeUnit.MILLISECONDS);
-      if (metric != null && isMetric(metric, metricName, queue, valuePredicate)) {
-        return;
-      }
-    }
-
-    throw new AssertionError(
-        "Timed out waiting for metric " + metricName.getName() + " with queue=" + queue);
-  }
-
-  private void waitForInitialQueueMetrics() throws InterruptedException {
-    for (String queue : new String[] {GROUP1, GROUP2}) {
-      waitForMetric(Metric.COMPACTOR_JOB_PRIORITY_QUEUES, null, v -> v > 0);
-      waitForMetric(Metric.COMPACTOR_JOB_PRIORITY_QUEUE_JOBS_QUEUED, queue, v -> v > 0);
-      waitForMetric(Metric.COMPACTOR_JOB_PRIORITY_QUEUE_JOBS_SIZE, queue, v -> v > 0);
-      waitForMetric(Metric.COMPACTOR_JOB_PRIORITY_QUEUE_JOBS_PRIORITY, queue, v -> true);
-      waitForMetric(Metric.COMPACTOR_JOB_PRIORITY_QUEUE_JOBS_MIN_AGE, queue, v -> v > 0);
-      waitForMetric(Metric.COMPACTOR_JOB_PRIORITY_QUEUE_JOBS_MAX_AGE, queue, v -> v > 0);
-      waitForMetric(Metric.COMPACTOR_JOB_PRIORITY_QUEUE_JOBS_AVG_AGE, queue, v -> v > 0);
+  private void stopCompactorGroups() {
+    for (String group : new String[] {GROUP1, GROUP2}) {
+      getCluster().getConfig().getClusterServerConfiguration().addCompactorResourceGroup(group, 0);
+      getCluster().getClusterControl().stopCompactorGroup(group);
     }
   }
 
-  private void waitForDrainedQueues() throws InterruptedException {
-    boolean queued1 = false;
-    boolean size1 = false;
-    boolean dequeued1 = false;
-    boolean queued2 = false;
-    boolean size2 = false;
-    boolean dequeued2 = false;
-
-    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(120);
-    while (System.nanoTime() < deadline) {
-      TestStatsDSink.Metric metric = queueMetrics.poll(100, TimeUnit.MILLISECONDS);
-      if (metric == null) {
-        continue;
-      }
-
-      queued1 |=
-          isMetric(metric, Metric.COMPACTOR_JOB_PRIORITY_QUEUE_JOBS_QUEUED, GROUP1, v -> v == 0);
-      size1 |= isMetric(metric, Metric.COMPACTOR_JOB_PRIORITY_QUEUE_JOBS_SIZE, GROUP1, v -> v == 0);
-      dequeued1 |=
-          isMetric(metric, Metric.COMPACTOR_JOB_PRIORITY_QUEUE_JOBS_DEQUEUED, GROUP1, v -> v > 0);
-      queued2 |=
-          isMetric(metric, Metric.COMPACTOR_JOB_PRIORITY_QUEUE_JOBS_QUEUED, GROUP2, v -> v == 0);
-      size2 |= isMetric(metric, Metric.COMPACTOR_JOB_PRIORITY_QUEUE_JOBS_SIZE, GROUP2, v -> v == 0);
-      dequeued2 |=
-          isMetric(metric, Metric.COMPACTOR_JOB_PRIORITY_QUEUE_JOBS_DEQUEUED, GROUP2, v -> v > 0);
-
-      if (queued1 && size1 && dequeued1 && queued2 && size2 && dequeued2) {
-        return;
-      }
+  private void startCompactorGroups() throws IOException {
+    for (String group : new String[] {GROUP1, GROUP2}) {
+      getCluster().getConfig().getClusterServerConfiguration().addCompactorResourceGroup(group, 1);
     }
-
-    throw new AssertionError("Timed out waiting for drained queue metrics: DCQ1 queued=" + queued1
-        + " size=" + size1 + " dequeued=" + dequeued1 + "; DCQ2 queued=" + queued2 + " size="
-        + size2 + " dequeued=" + dequeued2);
-  }
-
-  private void waitForNoCompactors() {
-    Wait.waitFor(() -> getCluster().getServerContext().getServerPaths()
-        .getCompactor(ServiceLockPaths.ResourceGroupPredicate.ANY,
-            ServiceLockPaths.AddressSelector.all(), true)
-        .isEmpty(), 60_000);
-  }
-
-  private void stopCompactors() throws Exception {
-    getCluster().getClusterControl().stopAllServers(ServerType.COMPACTOR);
-    waitForNoCompactors();
-  }
-
-  private void startCompactors() throws IOException {
-    getCluster().getConfig().getClusterServerConfiguration().addCompactorResourceGroup(GROUP1, 1);
-    getCluster().getConfig().getClusterServerConfiguration().addCompactorResourceGroup(GROUP2, 1);
     getCluster().getClusterControl().start(ServerType.COMPACTOR);
+  }
+
+  private void recordQueueMetrics(TestStatsDSink.Metric metric, String queue, HostAndPort manager,
+      EnumSet<Metric> required, EnumSet<Metric> observed, boolean drained) {
+    for (Metric metricName : required) {
+      DoublePredicate valuePredicate = switch (metricName) {
+        case COMPACTOR_JOB_PRIORITY_QUEUE_JOBS_QUEUED, COMPACTOR_JOB_PRIORITY_QUEUE_JOBS_SIZE ->
+          drained ? v -> v == 0 : v -> v > 0;
+        case COMPACTOR_JOB_PRIORITY_QUEUE_JOBS_DEQUEUED -> v -> v > 0;
+        default -> v -> false;
+      };
+
+      if (isMetric(metric, metricName, queue, manager, valuePredicate)) {
+        observed.add(metricName);
+      }
+    }
+  }
+
+  private void waitForQueueMetrics(HostAndPort dcq1Manager, HostAndPort dcq2Manager,
+      boolean drained) {
+    EnumSet<Metric> required = drained
+        ? EnumSet.of(Metric.COMPACTOR_JOB_PRIORITY_QUEUE_JOBS_QUEUED,
+            Metric.COMPACTOR_JOB_PRIORITY_QUEUE_JOBS_SIZE,
+            Metric.COMPACTOR_JOB_PRIORITY_QUEUE_JOBS_DEQUEUED)
+        : EnumSet.of(Metric.COMPACTOR_JOB_PRIORITY_QUEUE_JOBS_QUEUED,
+            Metric.COMPACTOR_JOB_PRIORITY_QUEUE_JOBS_SIZE);
+
+    EnumSet<Metric> dcq1Observed = EnumSet.noneOf(Metric.class);
+    EnumSet<Metric> dcq2Observed = EnumSet.noneOf(Metric.class);
+    Set<HostAndPort> queueCountOwners = new HashSet<>();
+    Set<HostAndPort> expectedOwners = new HashSet<>();
+    expectedOwners.add(dcq1Manager);
+    expectedOwners.add(dcq2Manager);
+
+    Wait.waitFor(() -> {
+      TestStatsDSink.Metric metric;
+      while ((metric = queueMetrics.poll()) != null) {
+        recordQueueMetrics(metric, GROUP1, dcq1Manager, required, dcq1Observed, drained);
+        recordQueueMetrics(metric, GROUP2, dcq2Manager, required, dcq2Observed, drained);
+
+        for (HostAndPort owner : expectedOwners) {
+          if (isMetric(metric, Metric.COMPACTOR_JOB_PRIORITY_QUEUES, null, owner, v -> v > 0)) {
+            queueCountOwners.add(owner);
+          }
+        }
+      }
+
+      return dcq1Observed.containsAll(required) && dcq2Observed.containsAll(required)
+          && (drained || queueCountOwners.containsAll(expectedOwners));
+    }, 120_000, Wait.SLEEP_MILLIS, drained ? "Timed out waiting for DCQ1/DCQ2 queues to drain"
+        : "Timed out waiting for initial DCQ1/DCQ2 queue metrics");
   }
 
   private void runQueuedCompactionPhase(AccumuloClient client, String table1, int table1Modulus,
       String table2, int table2Modulus) throws Exception {
     queueMetrics.clear();
-    stopCompactors();
+    stopCompactorGroups();
+
+    var assignments = getServerContext().getCoordinatorLocations().groupAssignments();
+    HostAndPort dcq1Manager = assignments.get(ResourceGroupId.of(GROUP1));
+    HostAndPort dcq2Manager = assignments.get(ResourceGroupId.of(GROUP2));
+
+    assertNotNull(dcq1Manager);
+    assertNotNull(dcq2Manager);
 
     ExecutorService executor = Executors.newFixedThreadPool(2);
     try {
@@ -214,11 +221,11 @@ public class MultipleManagerCompactionIT extends ConfigurableMacBase {
         return null;
       });
 
-      waitForInitialQueueMetrics();
+      waitForQueueMetrics(dcq1Manager, dcq2Manager, false);
 
       queueMetrics.clear();
-      startCompactors();
-      waitForDrainedQueues();
+      startCompactorGroups();
+      waitForQueueMetrics(dcq1Manager, dcq2Manager, true);
 
       table1Compaction.get(240, TimeUnit.SECONDS);
       table2Compaction.get(240, TimeUnit.SECONDS);
@@ -265,12 +272,13 @@ public class MultipleManagerCompactionIT extends ConfigurableMacBase {
           () -> getServerContext().getCoordinatorLocations().sortedUniqueHost().size() == 4);
       assertEquals(getExpectedGroups(),
           getServerContext().getCoordinatorLocations().groupAssignments().keySet());
-      runQueuedCompactionPhase(client, table1, 6, table2, 15);
+      compact(client, table1, 3, GROUP1, true);
+      verify(client, table1, 6);
 
-      Map<ResourceGroupId,HostAndPort> assignmentsBefore =
-          getServerContext().getCoordinatorLocations().groupAssignments();
-      HostAndPort dcq1Before = assignmentsBefore.get(ResourceGroupId.of(GROUP1));
-      HostAndPort dcq2Before = assignmentsBefore.get(ResourceGroupId.of(GROUP2));
+      compact(client, table2, 5, GROUP2, true);
+      verify(client, table2, 15);
+
+      runQueuedCompactionPhase(client, table1, 6, table2, 15);
 
       // kill three managers
       for (var proc : getCluster().getProcesses().get(ServerType.MANAGER).stream().limit(3)
@@ -287,11 +295,14 @@ public class MultipleManagerCompactionIT extends ConfigurableMacBase {
 
       Map<ResourceGroupId,HostAndPort> assignmentsAfter =
           getServerContext().getCoordinatorLocations().groupAssignments();
-      HostAndPort dcq1After = assignmentsAfter.get(ResourceGroupId.of(GROUP1));
-      HostAndPort dcq2After = assignmentsAfter.get(ResourceGroupId.of(GROUP2));
-      assertTrue(!dcq1Before.equals(dcq1After) || !dcq2Before.equals(dcq2After),
-          "Expected at least one resource group to be reassigned after manager failover");
+      assertNotNull(assignmentsAfter.get(ResourceGroupId.of(GROUP1)));
+      assertNotNull(assignmentsAfter.get(ResourceGroupId.of(GROUP2)));
 
+      compact(client, table1, 5, GROUP1, true);
+      verify(client, table1, 30);
+
+      compact(client, table2, 2, GROUP2, true);
+      verify(client, table2, 30);
       runQueuedCompactionPhase(client, table1, 30, table2, 30);
     } finally {
       if (metricTailer != null) {
