@@ -176,6 +176,7 @@ import org.slf4j.LoggerFactory;
 
 import com.google.common.base.Joiner;
 import com.google.common.base.Preconditions;
+import com.google.common.base.Strings;
 
 public class TableOperationsImpl extends TableOperationsHelper {
 
@@ -509,7 +510,7 @@ public class TableOperationsImpl extends TableOperationsHelper {
       Map<KeyExtent,List<SplitMergeability>> tabletSplits = splitsToTablets.newSplits;
       Map<KeyExtent,TabletMergeability> existingSplits = splitsToTablets.existingSplits;
 
-      List<CompletableFuture<Void>> futures = new ArrayList<>();
+      List<CompletableFuture<Void>> futures = new ArrayList<>(existingSplits.size());
 
       // Handle existing updates
       if (!existingSplits.isEmpty()) {
@@ -881,7 +882,7 @@ public class TableOperationsImpl extends TableOperationsHelper {
   @Override
   public void compact(String tableName, Text start, Text end, boolean flush, boolean wait)
       throws AccumuloSecurityException, TableNotFoundException, AccumuloException {
-    compact(tableName, start, end, new ArrayList<>(), flush, wait);
+    compact(tableName, start, end, List.of(), flush, wait);
   }
 
   @Override
@@ -1241,11 +1242,11 @@ public class TableOperationsImpl extends TableOperationsHelper {
 
     AccumuloConfiguration conf = new ConfigurationCopy(this.getProperties(tableName));
     Map<String,Set<ByteSequence>> groups = LocalityGroupUtil.getLocalityGroups(conf);
-    Map<String,Set<Text>> groups2 = new HashMap<>();
+    Map<String,Set<Text>> groups2 = new HashMap<>(groups.size(), 1.0f);
 
     for (Entry<String,Set<ByteSequence>> entry : groups.entrySet()) {
 
-      HashSet<Text> colFams = new HashSet<>();
+      HashSet<Text> colFams = new HashSet<>(entry.getValue().size(), 1.0f);
 
       for (ByteSequence bs : entry.getValue()) {
         colFams.add(new Text(bs.toArray()));
@@ -1319,7 +1320,7 @@ public class TableOperationsImpl extends TableOperationsHelper {
 
     mergedExtents.addAll(unmergedExtents);
 
-    Set<Range> ranges = new HashSet<>();
+    Set<Range> ranges = new HashSet<>(mergedExtents.size(), 1.0f);
     for (KeyExtent k : mergedExtents) {
       ranges.add(k.toDataRange().clip(range));
     }
@@ -1616,7 +1617,7 @@ public class TableOperationsImpl extends TableOperationsHelper {
       }
     }
 
-    List<DiskUsage> finalUsages = new ArrayList<>();
+    List<DiskUsage> finalUsages = new ArrayList<>(diskUsages.size());
     for (TDiskUsage diskUsage : diskUsages) {
       finalUsages.add(new DiskUsage(new TreeSet<>(diskUsage.getTables()), diskUsage.getUsage()));
     }
@@ -1695,7 +1696,7 @@ public class TableOperationsImpl extends TableOperationsHelper {
     boolean keepOffline = ic.isKeepOffline();
     boolean keepMapping = ic.isKeepMappings();
 
-    Set<String> checkedImportDirs = new HashSet<>();
+    Set<String> checkedImportDirs = new HashSet<>(importDirs.size(), 1.0f);
     try {
       for (String s : importDirs) {
         checkedImportDirs.add(checkPath(s, "Table", "").toString());
@@ -2175,6 +2176,12 @@ public class TableOperationsImpl extends TableOperationsHelper {
   @Override
   public ImportDestinationArguments importDirectory(String directory) {
     return new BulkImport(directory, context);
+  }
+
+  @Override
+  public String allocateBulkDirectory() {
+    return Constants.BULK_EXT_PREFIX
+        + Strings.padStart(Long.toString(RANDOM.get().nextLong(Long.MAX_VALUE), 36), 13, '0');
   }
 
   @Override

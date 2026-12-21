@@ -19,6 +19,7 @@
 package org.apache.accumulo.manager.compaction.queue;
 
 import static com.google.common.base.Preconditions.checkState;
+import static org.apache.accumulo.core.util.LazySingletons.RANDOM;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -65,22 +66,33 @@ public class CompactionJobPriorityQueue {
 
   private final ResourceGroupId groupId;
 
-  @VisibleForTesting
-  static final int FUTURE_CHECK_THRESHOLD = 10_000;
-
   private class CjpqKey implements Comparable<CjpqKey> {
 
     private final CompactionJob job;
+    // This is a random number that has the purpose of making jobs with the same priority sort
+    // randomly. Without this jobs were sorting in the order they were added which happened to be
+    // the metadata table scan order. The metadata order greatly increased the chance a of a job
+    // being dequeued, added by a metadata scan, reserved, and then dequeued again resulting in a
+    // failed reservation. With this random number each scan of the metadata table to add jobs will
+    // sort the jobs with the same priority differently resulting in much less reservation
+    // collisions.
+    private final int disorder;
+    // This number derived from a one up counter ensures two keys differ when all other fields are
+    // the same.
     private final long seq;
 
     CjpqKey(CompactionJob job) {
       this.job = job;
+      this.disorder = RANDOM.get().nextInt();
       this.seq = nextSeq.incrementAndGet();
     }
 
     @Override
     public int compareTo(CjpqKey oe) {
       int cmp = CompactionJobPrioritizer.JOB_COMPARATOR.compare(job, oe.job);
+      if (cmp == 0) {
+        cmp = Integer.compare(disorder, oe.disorder);
+      }
       if (cmp == 0) {
         cmp = Long.compare(seq, oe.seq);
       }
@@ -93,7 +105,7 @@ public class CompactionJobPriorityQueue {
 
     @Override
     public int hashCode() {
-      return Objects.hash(job.getPriority(), seq);
+      return Objects.hash(job.getPriority(), disorder, seq);
     }
 
     @Override
@@ -105,7 +117,8 @@ public class CompactionJobPriorityQueue {
         return false;
       }
       CjpqKey cjqpKey = (CjpqKey) o;
-      return seq == cjqpKey.seq && job.getPriority() == cjqpKey.job.getPriority();
+      return seq == cjqpKey.seq && disorder == cjqpKey.disorder
+          && job.getPriority() == cjqpKey.job.getPriority();
     }
   }
 
@@ -171,8 +184,8 @@ public class CompactionJobPriorityQueue {
     });
 
     if (!removals.isEmpty()) {
-      log.trace("Removed {} queued tablets that no longer need compaction for {} {}",
-          removals.size(), groupId, level);
+      log.trace("Removed {} queued tablets that no longer need compaction for {} {} {}",
+          removals.size(), groupId, level, currGeneration);
     }
 
     // Also clears jobAge timer for tablets that do not need compaction anymore
@@ -305,15 +318,10 @@ public class CompactionJobPriorityQueue {
     return key;
   }
 
-  public synchronized void clearIfInactive(Duration duration) {
-    // IF the minimum age of jobs in the queue is older than the
-    // duration then clear all the maps as this queue is now
-    // considered inactive
-    if (getJobQueueStats().getMinAge().compareTo(duration) > 0) {
-      jobQueue.clear();
-      tabletJobs.clear();
-      jobAges.clear();
-    }
+  public synchronized void clear() {
+    jobQueue.clear();
+    tabletJobs.clear();
+    jobAges.clear();
   }
 
   public synchronized void resetMaxSize(long size) {

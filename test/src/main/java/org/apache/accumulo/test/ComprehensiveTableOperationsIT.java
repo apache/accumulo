@@ -608,6 +608,12 @@ public class ComprehensiveTableOperationsIT extends SharedMiniClusterBase {
   }
 
   @Test
+  public void test_allocateBulkDirectory() {
+    // allocateBulkDirectory is not table specific and is tested in BulkNewIT. Ensure test exists
+    assertDoesNotThrow(() -> Class.forName(BulkNewIT.class.getName()));
+  }
+
+  @Test
   public void test_importDirectory() throws Exception {
     // importDirectory for user tables is tested in BulkNewIT. Ensure test exists
     assertDoesNotThrow(() -> Class.forName(BulkNewIT.class.getName()));

@@ -19,6 +19,9 @@
 package org.apache.accumulo.compactor;
 
 import static com.google.common.util.concurrent.Uninterruptibles.sleepUninterruptibly;
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.apache.accumulo.compactor.Compactor.CoordinatorLocationType.ANY;
+import static org.apache.accumulo.compactor.Compactor.CoordinatorLocationType.GROUP;
 import static org.apache.accumulo.core.metrics.Metric.COMPACTOR_ENTRIES_READ;
 import static org.apache.accumulo.core.metrics.Metric.COMPACTOR_ENTRIES_WRITTEN;
 import static org.apache.accumulo.core.metrics.Metric.COMPACTOR_MAJC_CANCELLED;
@@ -39,6 +42,7 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -50,6 +54,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.function.Supplier;
 
+import org.apache.accumulo.core.Constants;
 import org.apache.accumulo.core.cli.ServerOpts;
 import org.apache.accumulo.core.client.AccumuloSecurityException;
 import org.apache.accumulo.core.client.IteratorSetting;
@@ -67,6 +72,7 @@ import org.apache.accumulo.core.compaction.thrift.CompactionCoordinatorService.C
 import org.apache.accumulo.core.compaction.thrift.CompactorService;
 import org.apache.accumulo.core.compaction.thrift.TCompactionState;
 import org.apache.accumulo.core.compaction.thrift.TCompactionStatusUpdate;
+import org.apache.accumulo.core.compaction.thrift.TDequeuedCompactionJob;
 import org.apache.accumulo.core.compaction.thrift.TExternalCompaction;
 import org.apache.accumulo.core.compaction.thrift.TNextCompactionJob;
 import org.apache.accumulo.core.compaction.thrift.UnknownCompactionIdException;
@@ -94,6 +100,7 @@ import org.apache.accumulo.core.lock.ServiceLockSupport;
 import org.apache.accumulo.core.lock.ServiceLockSupport.ServiceLockWatcher;
 import org.apache.accumulo.core.manager.state.tables.TableState;
 import org.apache.accumulo.core.metadata.ReferencedTabletFile;
+import org.apache.accumulo.core.metadata.RootTable;
 import org.apache.accumulo.core.metadata.StoredTabletFile;
 import org.apache.accumulo.core.metadata.schema.DataFileValue;
 import org.apache.accumulo.core.metadata.schema.ExternalCompactionId;
@@ -113,7 +120,6 @@ import org.apache.accumulo.core.tabletserver.thrift.TExternalCompactionJob;
 import org.apache.accumulo.core.trace.TraceUtil;
 import org.apache.accumulo.core.util.Timer;
 import org.apache.accumulo.core.util.UtilWaitThread;
-import org.apache.accumulo.core.util.compaction.ExternalCompactionUtil;
 import org.apache.accumulo.core.util.threads.ThreadPools;
 import org.apache.accumulo.core.util.threads.Threads;
 import org.apache.accumulo.server.AbstractServer;
@@ -141,6 +147,7 @@ import org.slf4j.LoggerFactory;
 
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Preconditions;
+import com.google.common.hash.Hashing;
 import com.google.common.net.HostAndPort;
 
 import io.micrometer.core.instrument.FunctionCounter;
@@ -156,7 +163,7 @@ public class Compactor extends AbstractServer implements MetricsProducer, Compac
      * Unable to create a constructor in an anonymous class so this method serves to initialize the
      * object so that {@code #getFileCompactor()} returns a non-null reference.
      */
-    void initialize() throws RetriesExceededException;
+    void initialize();
 
     AtomicReference<FileCompactor> getFileCompactor();
 
@@ -227,10 +234,15 @@ public class Compactor extends AbstractServer implements MetricsProducer, Compac
   private final AtomicLong cancelled = new AtomicLong(0);
   private final AtomicLong failed = new AtomicLong(0);
   private final AtomicLong terminated = new AtomicLong(0);
+  private final AtomicBoolean stopWaiting = new AtomicBoolean(false);
 
   @VisibleForTesting
   protected Compactor(ServerOpts opts, String[] args) {
-    super(ServerId.Type.COMPACTOR, opts, ServerContext::new, args);
+    super(ServerId.Type.COMPACTOR, opts,
+        (siteConfig, rg) -> new ServerContext(siteConfig, rg,
+            Set.of(Constants.ZUSERS, Constants.ZMANAGER_COORDINATOR, Constants.ZNAMESPACES,
+                Constants.ZRESOURCEGROUPS, Constants.ZTABLES, RootTable.ZROOT_TABLET)),
+        args);
   }
 
   @Override
@@ -489,7 +501,7 @@ public class Compactor extends AbstractServer implements MetricsProducer, Compac
       String message) throws RetriesExceededException {
     RetryableThriftCall<String> thriftCall =
         new RetryableThriftCall<>(1000, RetryableThriftCall.MAX_WAIT_TIME, 25, () -> {
-          Client coordinatorClient = getCoordinatorClient();
+          Client coordinatorClient = getCoordinatorClient(ANY);
           try {
             coordinatorClient.compactionFailed(TraceUtil.traceInfo(), getContext().rpcCreds(),
                 job.getExternalCompactionId(), job.getExtent(), message, why,
@@ -513,7 +525,11 @@ public class Compactor extends AbstractServer implements MetricsProducer, Compac
       throws RetriesExceededException {
     RetryableThriftCall<String> thriftCall =
         new RetryableThriftCall<>(1000, RetryableThriftCall.MAX_WAIT_TIME, 25, () -> {
-          Client coordinatorClient = getCoordinatorClient();
+          // Any coordinator can process a completed compactions request, so spread the load there
+          // is no need to limit to the coordinator queuing compactions for this compactors group.
+          // Also its possible the compaction group has been deconfigured and is no longer in
+          // zookeeper, however we can still record the completion by going to any coordinator.
+          Client coordinatorClient = getCoordinatorClient(ANY);
           try {
             coordinatorClient.compactionCompleted(TraceUtil.traceInfo(), getContext().rpcCreds(),
                 job.getExternalCompactionId(), job.getExtent(), stats,
@@ -541,23 +557,59 @@ public class Compactor extends AbstractServer implements MetricsProducer, Compac
 
     RetryableThriftCall<TNextCompactionJob> nextJobThriftCall =
         new RetryableThriftCall<>(startingWaitTime, maxWaitTime, 0, () -> {
-          Client coordinatorClient = getCoordinatorClient();
-          try {
-            ExternalCompactionId eci = ExternalCompactionId.generate(uuid.get());
-            LOG.trace("Attempting to get next job, eci = {}", eci);
-            currentCompactionId.set(eci);
-            return coordinatorClient.getCompactionJob(TraceUtil.traceInfo(),
-                getContext().rpcCreds(), this.getResourceGroup().canonical(),
-                getAdvertiseAddress().toString(), eci.toString());
-          } catch (Exception e) {
-            currentCompactionId.set(null);
-            throw e;
-          } finally {
-            ThriftUtil.returnClient(coordinatorClient, getContext());
-          }
+
+          Client coordinatorClient = null;
+          TDequeuedCompactionJob unreservedJob;
+          TNextCompactionJob reservedJob = null;
+          Timer timer = Timer.startNew();
+
+          do {
+            try {
+              // Must go to the coordinator that is hosting the queue for the compactor group. All
+              // compactors in the group will go to this single coordinator for this, but the RPC to
+              // pull from the queue is quick in memory operation.
+              coordinatorClient = getCoordinatorClient(GROUP);
+              timer.restart();
+              unreservedJob = coordinatorClient.getCompactionJob(TraceUtil.traceInfo(),
+                  getContext().rpcCreds(), this.getResourceGroup().canonical());
+              LOG.trace("getCompactionJob() took {}μs", timer.elapsed(TimeUnit.MICROSECONDS));
+            } finally {
+              ThriftUtil.returnClient(coordinatorClient, getContext());
+            }
+
+            if (unreservedJob.getJob() == null) {
+              return new TNextCompactionJob(new TExternalCompactionJob(),
+                  unreservedJob.getCompactorCount());
+            }
+
+            try {
+              // Go to any coordinator to reserve the job, this spreads the metadata operations to
+              // reserve a compaction across all coordinators regardless of compactor group.
+              coordinatorClient = getCoordinatorClient(ANY);
+              ExternalCompactionId eci = ExternalCompactionId.generate(uuid.get());
+              LOG.trace("Attempting to reserve next job, eci = {}", eci);
+              currentCompactionId.set(eci);
+              timer.restart();
+              reservedJob = coordinatorClient.reserveCompactionJob(TraceUtil.traceInfo(),
+                  getContext().rpcCreds(), unreservedJob.getJob(), getAdvertiseAddress().toString(),
+                  eci.toString());
+              LOG.trace("reserveCompactionJob() took {}μs", timer.elapsed(TimeUnit.MICROSECONDS));
+            } catch (Exception e) {
+              currentCompactionId.set(null);
+              throw e;
+            } finally {
+              ThriftUtil.returnClient(coordinatorClient, getContext());
+            }
+          } while (!reservedJob.getJob().isSetExternalCompactionId());
+
+          return reservedJob;
         });
     return nextJobThriftCall.run();
   }
+
+  public enum CoordinatorLocationType {
+    GROUP, ANY
+  };
 
   /**
    * Get the client to the CompactionCoordinator
@@ -565,14 +617,37 @@ public class Compactor extends AbstractServer implements MetricsProducer, Compac
    * @return compaction coordinator client
    * @throws TTransportException when unable to get client
    */
-  protected CompactionCoordinatorService.Client getCoordinatorClient() throws TTransportException {
-    var coordinatorHost = ExternalCompactionUtil.findCompactionCoordinator(getContext());
-    if (coordinatorHost.isEmpty()) {
-      throw new TTransportException("Unable to get CompactionCoordinator address from ZooKeeper");
-    }
-    LOG.trace("CompactionCoordinator address is: {}", coordinatorHost.orElseThrow());
-    return ThriftUtil.getClient(ThriftClientTypes.COORDINATOR, coordinatorHost.orElseThrow(),
-        getContext());
+  protected CompactionCoordinatorService.Client
+      getCoordinatorClient(CoordinatorLocationType locationType) throws TTransportException {
+
+    var coordinatorHost = switch (locationType) {
+      case GROUP -> {
+        var allCoordinatorLocations = getContext().getCoordinatorLocations().groupAssignments();
+        var host = allCoordinatorLocations.get(getResourceGroup());
+        if (host == null) {
+          throw new TTransportException("Did not find group " + getResourceGroup()
+              + " in coordinators " + allCoordinatorLocations);
+        }
+        yield host;
+      }
+      case ANY -> {
+        var hosts = getContext().getCoordinatorLocations().sortedUniqueHost();
+        if (hosts.isEmpty()) {
+          throw new TTransportException("There are no coordinators in zookeeper.");
+        }
+        int hashedClientAddr =
+            Math.abs(Hashing.sha256().hashString(getAdvertiseAddress().toString(), UTF_8).asInt());
+        // Hashing compactors to coordinators will spread them evenly across coordinators, however
+        // each coordinator will only have connections for #compactors/#coordinators. If compactors
+        // randomly choose a coordinator, then each coordinator would have a lot more connections.
+        // Hashing also sends the same compactor to the same coordinator, which is good because the
+        // coordinator disallows multiple concurrent reservation requests from the same compactor.
+        yield hosts.get(hashedClientAddr % hosts.size());
+      }
+    };
+
+    LOG.trace("CompactionCoordinator address is: {} {}", locationType, coordinatorHost);
+    return ThriftUtil.getClient(ThriftClientTypes.COORDINATOR, coordinatorHost, getContext());
   }
 
   /**
@@ -597,7 +672,7 @@ public class Compactor extends AbstractServer implements MetricsProducer, Compac
       private volatile Timer compactionStartTime;
 
       @Override
-      public void initialize() throws RetriesExceededException {
+      public void initialize() {
         LOG.info("Starting up compaction runnable for job: {}", job);
         this.compactionStartTime = Timer.startNew();
         TCompactionStatusUpdate update = new TCompactionStatusUpdate(TCompactionState.STARTED,
@@ -799,6 +874,39 @@ public class Compactor extends AbstractServer implements MetricsProducer, Compac
     }
   }
 
+  // visible for tests
+  protected void waitForNextCompactionCheck(int compactorCount) throws InterruptedException {
+    long waitMillis = getWaitTimeBetweenCompactionChecks(compactorCount);
+    LOG.info("Waiting {}ms before checking for next compaction job", waitMillis);
+    Duration waitTime = Duration.ofMillis(waitMillis);
+    Timer timer = Timer.startNew();
+    while (!timer.hasElapsed(waitTime)) {
+      if (stopWaiting.compareAndSet(true, false)) {
+        LOG.info("Wait aborted by coordinator");
+        break;
+      }
+      UtilWaitThread.sleep(250);
+    }
+  }
+
+  // visible for tests
+  protected boolean shouldStopWaiting() {
+    return stopWaiting.get();
+  }
+
+  // visible for tests
+  protected boolean wakeInternal() {
+    LOG.debug("Wake called");
+    return stopWaiting.compareAndSet(false, true);
+  }
+
+  @Override
+  public void wake(TInfo tinfo, TCredentials credentials) throws ThriftSecurityException {
+    if (getContext().getSecurityOperation().canPerformSystemActions(credentials)) {
+      wakeInternal();
+    }
+  }
+
   @Override
   public void run() {
 
@@ -869,7 +977,7 @@ public class Compactor extends AbstractServer implements MetricsProducer, Compac
           job = next.getJob();
           if (!job.isSetExternalCompactionId()) {
             LOG.trace("No external compactions in queue {}", this.getResourceGroup());
-            UtilWaitThread.sleep(getWaitTimeBetweenCompactionChecks(next.getCompactorCount()));
+            waitForNextCompactionCheck(next.getCompactorCount());
             continue;
           }
           if (!job.getExternalCompactionId().equals(currentCompactionId.get().toString())) {
@@ -910,59 +1018,56 @@ public class Compactor extends AbstractServer implements MetricsProducer, Compac
           try {
             // Need to call FileCompactorRunnable.initialize after calling JOB_HOLDER.set
             fcr.initialize();
-          } catch (RetriesExceededException e) {
+          } catch (RuntimeException e) {
             LOG.error(
                 "Error starting FileCompactableRunnable, cancelling compaction and moving to next job.",
                 e);
-            try {
-              cancel(job.getExternalCompactionId());
-            } catch (TException e1) {
-              LOG.error("Error cancelling compaction.", e1);
-            }
-            continue;
+            err.set(e);
           }
 
-          compactionThread.start(); // start the compactionThread
-          started.await(); // wait until the compactor is started
-          final long inputEntries = totalInputEntries.sum();
-          final long waitTime = calculateProgressCheckTime(totalInputBytes.sum());
-          LOG.debug("Progress checks will occur every {} seconds", waitTime);
-          String percentComplete = "unknown";
+          if (err.get() == null) {
+            compactionThread.start(); // start the compactionThread
+            started.await(); // wait until the compactor is started
+            final long inputEntries = totalInputEntries.sum();
+            final long waitTime = calculateProgressCheckTime(totalInputBytes.sum());
+            LOG.debug("Progress checks will occur every {} seconds", waitTime);
+            String percentComplete = "unknown";
 
-          while (!stopped.await(waitTime, TimeUnit.SECONDS)) {
-            List<CompactionInfo> running =
-                org.apache.accumulo.server.compaction.FileCompactor.getRunningCompactions();
-            if (!running.isEmpty()) {
-              // Compaction has started. There should only be one in the list
-              CompactionInfo info = running.get(0);
-              if (info != null) {
-                final long entriesRead = info.getEntriesRead();
-                final long entriesWritten = info.getEntriesWritten();
-                if (inputEntries > 0) {
-                  percentComplete = Float.toString((entriesRead / (float) inputEntries) * 100);
+            while (!stopped.await(waitTime, TimeUnit.SECONDS)) {
+              List<CompactionInfo> running =
+                  org.apache.accumulo.server.compaction.FileCompactor.getRunningCompactions();
+              if (!running.isEmpty()) {
+                // Compaction has started. There should only be one in the list
+                CompactionInfo info = running.get(0);
+                if (info != null) {
+                  final long entriesRead = info.getEntriesRead();
+                  final long entriesWritten = info.getEntriesWritten();
+                  if (inputEntries > 0) {
+                    percentComplete = Float.toString((entriesRead / (float) inputEntries) * 100);
+                  }
+                  String message = String.format(
+                      "Compaction in progress, read %d of %d input entries ( %s %s ), written %d entries",
+                      entriesRead, inputEntries, percentComplete, "%", entriesWritten);
+                  watcher.run();
+                  LOG.debug("Compaction progress: {}.", message);
+                  TCompactionStatusUpdate update = new TCompactionStatusUpdate(
+                      TCompactionState.IN_PROGRESS, message, inputEntries, entriesRead,
+                      entriesWritten, fcr.getCompactionAge().toNanos());
+                  updateCompactionState(job, update);
                 }
-                String message = String.format(
-                    "Compaction in progress, read %d of %d input entries ( %s %s ), written %d entries",
-                    entriesRead, inputEntries, percentComplete, "%", entriesWritten);
-                watcher.run();
-                LOG.debug("Compaction progress: {}.", message);
-                TCompactionStatusUpdate update =
-                    new TCompactionStatusUpdate(TCompactionState.IN_PROGRESS, message, inputEntries,
-                        entriesRead, entriesWritten, fcr.getCompactionAge().toNanos());
-                updateCompactionState(job, update);
+              } else {
+                LOG.debug("Waiting on compaction thread to finish, but no RUNNING compaction");
               }
-            } else {
-              LOG.debug("Waiting on compaction thread to finish, but no RUNNING compaction");
             }
+            compactionThread.join();
+            LOG.trace("Compaction thread finished.");
+            // Run the watcher again to clear out the finished compaction and set the
+            // stuck count to zero.
+            watcher.run();
           }
-          compactionThread.join();
-          LOG.trace("Compaction thread finished.");
-          // Run the watcher again to clear out the finished compaction and set the
-          // stuck count to zero.
-          watcher.run();
 
           if (err.get() != null) {
-            // maybe the error occured because the table was deleted or something like that, so
+            // maybe the error occurred because the table was deleted or something like that, so
             // force a cancel check to possibly reduce noise in the logs
             checkIfCanceled();
           }

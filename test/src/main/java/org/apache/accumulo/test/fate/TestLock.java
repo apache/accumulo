@@ -28,7 +28,7 @@ import org.apache.accumulo.core.fate.zookeeper.ZooUtil;
 import org.apache.accumulo.core.fate.zookeeper.ZooUtil.NodeExistsPolicy;
 import org.apache.accumulo.core.lock.ServiceLock;
 import org.apache.accumulo.core.lock.ServiceLockData;
-import org.apache.accumulo.core.lock.ServiceLockPaths;
+import org.apache.accumulo.core.lock.ServiceLockPaths.ServiceLockPath;
 import org.apache.accumulo.server.ServerContext;
 import org.apache.zookeeper.KeeperException;
 import org.slf4j.Logger;
@@ -55,16 +55,17 @@ public class TestLock {
   }
 
   /**
-   * Used to create a real lock (one held in ZK) to be passed in the creation of a
-   * {@link UserFateStore} or a {@link MetaFateStore}. Useful for tests where reserving transactions
-   * is needed AND the reservations for the test will be stored in the same location as the Managers
-   * fate stores. This is needed so the Manager will recognize and not delete these reservations.
-   * See similar {@link TestLock#createDummyLockID()}
+   * Creates a real lock for FATE reservations checked by a test context that watches the test lock
+   * path. Use an admin lock path when the reservations are checked by the production Manager.
    */
   public ServiceLock createTestLock(ServerContext context) throws InterruptedException {
+    return createLock(context, context.getServerPaths().createTestLockPath());
+  }
+
+  public ServiceLock createLock(ServerContext context, ServiceLockPath slp)
+      throws InterruptedException {
     var zk = context.getZooSession();
     UUID uuid = UUID.randomUUID();
-    ServiceLockPaths.ServiceLockPath slp = context.getServerPaths().createTestLockPath();
     ServiceLock lock = new ServiceLock(zk, slp, uuid);
     TestLockWatcher lw = new TestLockWatcher();
     ServiceLockData.ServiceDescriptors descriptors = new ServiceLockData.ServiceDescriptors();

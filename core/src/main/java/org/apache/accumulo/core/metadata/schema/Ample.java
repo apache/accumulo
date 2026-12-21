@@ -30,13 +30,11 @@ import java.util.stream.Stream;
 import org.apache.accumulo.core.client.ConditionalWriter;
 import org.apache.accumulo.core.client.admin.TabletAvailability;
 import org.apache.accumulo.core.data.Key;
-import org.apache.accumulo.core.data.Mutation;
 import org.apache.accumulo.core.data.TableId;
 import org.apache.accumulo.core.data.Value;
 import org.apache.accumulo.core.dataImpl.KeyExtent;
 import org.apache.accumulo.core.fate.FateId;
 import org.apache.accumulo.core.gc.GcCandidate;
-import org.apache.accumulo.core.gc.ReferenceFile;
 import org.apache.accumulo.core.metadata.ReferencedTabletFile;
 import org.apache.accumulo.core.metadata.ScanServerRefStore;
 import org.apache.accumulo.core.metadata.StoredTabletFile;
@@ -46,7 +44,10 @@ import org.apache.accumulo.core.metadata.schema.TabletMetadata.ColumnType;
 import org.apache.accumulo.core.metadata.schema.TabletMetadata.Location;
 import org.apache.accumulo.core.tabletserver.log.LogEntry;
 import org.apache.accumulo.core.util.time.SteadyTime;
+import org.apache.hadoop.fs.Path;
 import org.apache.hadoop.io.Text;
+
+import com.google.common.net.HostAndPort;
 
 /**
  * Accumulo Metadata Persistence Layer. Entry point and abstractions layer for reading and updating
@@ -207,13 +208,21 @@ public interface Ample {
   }
 
   default void putGcCandidates(TableId tableId, Collection<StoredTabletFile> candidates) {
+    putGcCandidates(DataLevel.of(tableId), candidates);
+  }
+
+  default void putGcCandidates(DataLevel tableId, Collection<StoredTabletFile> candidates) {
     throw new UnsupportedOperationException();
   }
 
   /**
    * Unlike {@link #putGcCandidates(TableId, Collection)} this takes file and dir GC candidates.
    */
-  default void putGcFileAndDirCandidates(TableId tableId, Collection<ReferenceFile> candidates) {
+  default void putGcFileAndDirCandidates(TableId tableId, Collection<GcCandidate> candidates) {
+    putGcFileAndDirCandidates(DataLevel.of(tableId), candidates);
+  }
+
+  default void putGcFileAndDirCandidates(DataLevel dataLevel, Collection<GcCandidate> candidates) {
     throw new UnsupportedOperationException();
   }
 
@@ -226,19 +235,6 @@ public interface Ample {
   }
 
   default Iterator<GcCandidate> getGcCandidates(DataLevel level) {
-    throw new UnsupportedOperationException();
-  }
-
-  /**
-   * Return an encoded delete marker Mutation to delete the specified TabletFile path. A
-   * ReferenceFile is used for the parameter because the Garbage Collector is optimized to store a
-   * directory for Tablet File. Otherwise, a {@link ReferencedTabletFile} object could be used. The
-   * tabletFilePathToRemove is validated and normalized before creating the mutation.
-   *
-   * @param tabletFilePathToRemove String full path of the TabletFile
-   * @return Mutation with encoded delete marker
-   */
-  default Mutation createDeleteMutation(ReferenceFile tabletFilePathToRemove) {
     throw new UnsupportedOperationException();
   }
 
@@ -651,19 +647,19 @@ public interface Ample {
   /**
    * Create a Bulk Load In Progress flag in the metadata table
    *
-   * @param path The bulk directory filepath
+   * @param bulkLoadDir The bulk directory filepath
    * @param fateId The FateId of the Bulk Import Fate operation.
    */
-  default void addBulkLoadInProgressFlag(String path, FateId fateId) {
+  default void addBulkLoadInProgressFlag(Path bulkLoadDir, FateId fateId) {
     throw new UnsupportedOperationException();
   }
 
   /**
    * Remove a Bulk Load In Progress flag from the metadata table.
    *
-   * @param path The bulk directory filepath
+   * @param bulkLoadDir The bulk directory filepath
    */
-  default void removeBulkLoadInProgressFlag(String path) {
+  default void removeBulkLoadInProgressFlag(Path bulkLoadDir) {
     throw new UnsupportedOperationException();
   }
 
@@ -671,13 +667,30 @@ public interface Ample {
     throw new UnsupportedOperationException();
   }
 
-  record OrphanedCompaction(ExternalCompactionId id, TableId table, String dir) {
+  record OrphanedCompaction(ExternalCompactionId id, TableId table, HostAndPort compactor,
+      String outputFile) {
+
+    public static void extractOrphans(TabletMetadata tabletMeta,
+        Consumer<OrphanedCompaction> orphanConsumer) {
+      tabletMeta.getExternalCompactions().forEach(
+          (ecid, compMeta) -> orphanConsumer.accept(from(ecid, tabletMeta.getTableId(), compMeta)));
+    }
+
+    public static OrphanedCompaction from(ExternalCompactionId ecid, TableId tableId,
+        CompactionMetadata compMeta) {
+      return new Ample.OrphanedCompaction(ecid, tableId,
+          HostAndPort.fromString(compMeta.getCompactorId()),
+          compMeta.getOutputFile().getNormalizedPathStr());
+    }
   }
 
   /**
    * Tracks compactions that were removed from the metadata table but may still be running on
-   * compactors. The tmp files associated with these compactions can eventually be removed when the
-   * compaction is no longer running.
+   * compactors. The files associated with these compactions can eventually be removed when the
+   * compaction is no longer running. Some DFS impls may buffer locally while writing and upload the
+   * entire file on close. For this case deleting a file being written to may be a no-op and file
+   * would sitll be created later. Orphaned compactions wait until there is no evidence that a
+   * compactor might still be working on a file before deleting it.
    */
   interface OrphanedCompactionStore {
     Stream<OrphanedCompaction> list();

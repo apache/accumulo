@@ -85,6 +85,9 @@ public final class Timer {
    * @return the elapsed time in the specified TimeUnit.
    */
   public long elapsed(TimeUnit unit) {
+    if (unit == TimeUnit.NANOSECONDS) {
+      return getElapsedNanos();
+    }
     return unit.convert(getElapsedNanos(), TimeUnit.NANOSECONDS);
   }
 
@@ -96,7 +99,7 @@ public final class Timer {
     return (startNanos - otherTimer.startNanos) > 0;
   }
 
-  private static long toNanos(Duration duration) {
+  static long toNanos(Duration duration) {
     try {
       // This can overflow when very large, such as when the
       // duration is created using Long.MAX_VALUE millis

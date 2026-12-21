@@ -64,7 +64,6 @@ import org.apache.accumulo.core.cli.ServerOpts;
 import org.apache.accumulo.core.client.admin.CompactionConfig;
 import org.apache.accumulo.core.client.admin.servers.ServerId;
 import org.apache.accumulo.core.client.admin.servers.ServerId.Type;
-import org.apache.accumulo.core.compaction.thrift.CompactionCoordinatorService;
 import org.apache.accumulo.core.conf.AccumuloConfiguration;
 import org.apache.accumulo.core.conf.Property;
 import org.apache.accumulo.core.conf.SiteConfiguration;
@@ -101,6 +100,7 @@ import org.apache.accumulo.core.manager.thrift.ManagerClientService;
 import org.apache.accumulo.core.manager.thrift.ManagerGoalState;
 import org.apache.accumulo.core.manager.thrift.ManagerState;
 import org.apache.accumulo.core.manager.thrift.TabletServerStatus;
+import org.apache.accumulo.core.metadata.RootTable;
 import org.apache.accumulo.core.metadata.SystemTables;
 import org.apache.accumulo.core.metadata.TServerInstance;
 import org.apache.accumulo.core.metadata.schema.Ample.DataLevel;
@@ -115,6 +115,7 @@ import org.apache.accumulo.core.util.threads.Threads;
 import org.apache.accumulo.core.util.time.SteadyTime;
 import org.apache.accumulo.core.zookeeper.ZcStat;
 import org.apache.accumulo.manager.compaction.coordinator.CompactionCoordinator;
+import org.apache.accumulo.manager.compaction.coordinator.CoordinatorManager;
 import org.apache.accumulo.manager.fate.FateManager;
 import org.apache.accumulo.manager.fate.FateNotifier;
 import org.apache.accumulo.manager.fate.FateWorker;
@@ -215,6 +216,8 @@ public class Manager extends AbstractServer
   private final AtomicReference<Map<FateInstanceType,FateClient<FateEnv>>> fateClients =
       new AtomicReference<>();
   private volatile FateManager fateManager;
+
+  private volatile CoordinatorManager coordinatorManager;
 
   static class TServerStatus {
     // This is the set of tservers that an attempt to gather status from was made
@@ -478,7 +481,16 @@ public class Manager extends AbstractServer
   }
 
   public static void main(String[] args) throws Exception {
-    AbstractServer.startServer(new Manager(new ServerOpts(), ServerContext::new, args), log);
+    AbstractServer.startServer(new Manager(new ServerOpts(), args), log);
+  }
+
+  protected Manager(ServerOpts opts, String[] args) throws IOException {
+    this(opts, (siteConfig, rg) -> new ServerContext(siteConfig, rg,
+        Set.of(Constants.ZUSERS, Constants.ZNAMESPACES, Constants.ZTABLES, RootTable.ZROOT_TABLET,
+            Constants.ZRESOURCEGROUPS, Constants.ZCOMPACTORS, Constants.ZSSERVERS,
+            Constants.ZTSERVERS, Constants.ZMANAGER_LOCK, Constants.ZMANAGER_ASSISTANT_LOCK,
+            Constants.ZMANAGER_ASSIGNMENTS, Constants.ZRECOVERY, Constants.ZADMIN_LOCK)),
+        args);
   }
 
   protected Manager(ServerOpts opts,
@@ -799,7 +811,7 @@ public class Manager extends AbstractServer
     long start = System.currentTimeMillis();
     final SortedMap<TServerInstance,TabletServerStatus> result = new ConcurrentSkipListMap<>();
     final RateLimiter shutdownServerRateLimiter = RateLimiter.create(MAX_SHUTDOWNS_PER_SEC);
-    final ArrayList<Future<?>> tasks = new ArrayList<>();
+    final ArrayList<Future<?>> tasks = new ArrayList<>(currentServers.size());
     for (TServerInstance serverInstance : currentServers) {
       final TServerInstance server = serverInstance;
       if (threads == 0) {
@@ -895,6 +907,7 @@ public class Manager extends AbstractServer
   private void setupAssistantMetrics(MetricsProducer... producers) {
     MetricsInfo metricsInfo = getContext().getMetricsInfo();
     metricsInfo.addMetricsProducers(producers);
+    metricsInfo.addMetricsProducers(requireNonNull(compactionCoordinator));
     metricsInfo.init(MetricsInfo.serviceTags(getContext().getInstanceName(), getApplicationName(),
         getAdvertiseAddress(), getResourceGroup()));
   }
@@ -907,7 +920,6 @@ public class Manager extends AbstractServer
       // ensure all tablet group watchers are setup
       Preconditions.checkState(watchers.size() == DataLevel.values().length);
       watchers.forEach(watcher -> metricsInfo.addMetricsProducers(watcher.getMetrics()));
-      metricsInfo.addMetricsProducers(requireNonNull(compactionCoordinator));
       // ensure fate is completely setup
       metricsInfo.addMetricsProducers(new MetaFateMetrics(getContext(),
           getConfiguration().getTimeInMillis(Property.MANAGER_FATE_METRICS_MIN_UPDATE_INTERVAL)));
@@ -934,16 +946,13 @@ public class Manager extends AbstractServer
         PrimaryManagerThriftServiceWrapper.service(ManagerClientService.Iface.class,
             ManagerClientService.Processor::new, new ManagerClientServiceHandler(this), this);
     compactionCoordinator = new CompactionCoordinator(this, this::fateClient);
-    CompactionCoordinatorService.Iface wrappedCoordinator =
-        PrimaryManagerThriftServiceWrapper.service(CompactionCoordinatorService.Iface.class,
-            CompactionCoordinatorService.Processor::new, compactionCoordinator.getThriftService(),
-            this);
+    compactionCoordinator.start();
 
     // This is not wrapped w/ HighlyAvailableServiceWrapper because it can be run by any manager.
     FateWorker fateWorker = new FateWorker(context, tserverSet, this::createFateInstance);
 
     var processor = ThriftProcessorTypes.getManagerTProcessor(this, fateServiceHandler,
-        wrappedCoordinator, managerClientHandler, fateWorker, getContext());
+        compactionCoordinator.getThriftService(), managerClientHandler, fateWorker, getContext());
     try {
       updateThriftServer(() -> {
         return TServerUtils.createThriftServer(context, getBindAddress(),
@@ -1156,18 +1165,6 @@ public class Manager extends AbstractServer
     balanceManager.startBackGroundTask();
     Threads.createCriticalThread("ScanServer Cleanup Thread", new ScanServerZKCleaner()).start();
 
-    // Don't call start the CompactionCoordinator until we have tservers and upgrade is complete.
-    compactionCoordinator.start();
-
-    this.splitter = new Splitter(this);
-    this.splitter.start();
-
-    setupFate(context);
-
-    fateManager = new FateManager(getContext());
-    fateManager.start();
-    startFateMaintenance();
-
     setupPrimaryMetrics();
 
     ThreadPools.watchCriticalScheduledTask(context.getScheduledExecutor()
@@ -1234,6 +1231,20 @@ public class Manager extends AbstractServer
     // The manager is fully initialized. Clients are allowed to connect now.
     managerInitialized.set(true);
 
+    // Start after primary lock is advertised in zookeeper because this will look for that in
+    // zookeeper
+    coordinatorManager = new CoordinatorManager(context, this::fateClient);
+    coordinatorManager.start();
+
+    this.splitter = new Splitter(this);
+    this.splitter.start();
+
+    // Start after primary lock is advertised in zookeeper because this will look for that in
+    // zookeeper
+    fateManager = new FateManager(getContext());
+    fateManager.start();
+    startFateMaintenance();
+
     while (!isShutdownRequested() && getThriftServer().isServing()) {
       if (Thread.currentThread().isInterrupted()) {
         log.info("Server process thread has been interrupted, shutting down");
@@ -1253,6 +1264,9 @@ public class Manager extends AbstractServer
     while (getThriftServer().isServing()) {
       UtilWaitThread.sleep(100);
     }
+
+    log.debug("Stopping coordinator manager");
+    coordinatorManager.stop();
 
     log.debug("Shutting down fate.");
     fateManager.stop(FateInstanceType.USER, Duration.ZERO);

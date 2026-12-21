@@ -22,11 +22,11 @@ import static java.util.stream.Collectors.toList;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -124,6 +124,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.github.benmanes.caffeine.cache.Cache;
+import com.google.common.base.Supplier;
+import com.google.common.base.Suppliers;
 
 import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.context.Scope;
@@ -132,7 +134,7 @@ public class TabletClientHandler implements TabletServerClientService.Iface,
     TabletIngestClientService.Iface, TabletManagementClientService.Iface {
 
   private static final Logger log = LoggerFactory.getLogger(TabletClientHandler.class);
-  private final long MAX_TIME_TO_WAIT_FOR_SCAN_RESULT_MILLIS;
+  private final Supplier<Long> scanResultWaitTime;
   private final TabletServer server;
   protected final ServerContext context;
   protected final AuditedSecurityOperation security;
@@ -144,8 +146,12 @@ public class TabletClientHandler implements TabletServerClientService.Iface,
     this.writeTracker = writeTracker;
     this.security = context.getSecurityOperation();
     this.server = server;
-    MAX_TIME_TO_WAIT_FOR_SCAN_RESULT_MILLIS = server.getContext().getConfiguration()
-        .getTimeInMillis(Property.TSERV_SCAN_RESULTS_MAX_TIMEOUT);
+    scanResultWaitTime =
+        Suppliers
+            .memoizeWithExpiration(
+                () -> server.getContext().getConfiguration()
+                    .getTimeInMillis(Property.TSERV_SCAN_RESULTS_MAX_TIMEOUT),
+                Duration.ofSeconds(10));
     log.debug("{} created", TabletClientHandler.class.getName());
   }
 
@@ -196,7 +202,6 @@ public class TabletClientHandler implements TabletServerClientService.Iface,
       tableId = keyExtent.tableId();
       if (sameTable || security.canWrite(us.getCredentials(), tableId,
           server.getContext().getNamespaceId(tableId))) {
-        logDurabilityWarning(keyExtent, us.durability);
         long t2 = System.currentTimeMillis();
         us.authTimes.addStat(t2 - t1);
         us.currentTablet = server.getOnlineTablet(keyExtent);
@@ -584,6 +589,7 @@ public class TabletClientHandler implements TabletServerClientService.Iface,
       final Tablet tablet = server.getOnlineTablet(entry.getKey());
 
       if (tablet == null || tablet.isClosed()) {
+        results.ensureCapacity(results.size() + entry.getValue().size());
         for (ServerConditionalMutation scm : entry.getValue()) {
           results.add(new TCMResult(scm.getID(), TCMStatus.IGNORED));
         }
@@ -607,6 +613,7 @@ public class TabletClientHandler implements TabletServerClientService.Iface,
           // clear anything added while checking conditions.
           resultsSubList.clear();
 
+          results.ensureCapacity(results.size() + entry.getValue().size());
           for (ServerConditionalMutation scm : entry.getValue()) {
             results.add(new TCMResult(scm.getID(), TCMStatus.IGNORED));
           }
@@ -918,13 +925,29 @@ public class TabletClientHandler implements TabletServerClientService.Iface,
   }
 
   @Override
-  public List<TabletStats> getTabletStats(TInfo tinfo, TCredentials credentials, String tableId) {
+  public List<TabletStats> getTabletStats(TInfo tinfo, TCredentials credentials, String tableId)
+      throws ThriftSecurityException {
     List<TabletStats> result = new ArrayList<>();
-    TableId text = TableId.of(tableId);
-    KeyExtent start = new KeyExtent(text, new Text(), null);
+    TableId tid = TableId.of(tableId);
+    NamespaceId namespaceId = null;
+    try {
+      namespaceId = getNamespaceId(credentials, tid);
+    } catch (ThriftSecurityException e) {
+      if (e.getCode() == SecurityErrorCode.TABLE_DOESNT_EXIST) {
+        return result;
+      }
+      throw e;
+    }
+    if (!security.canScan(credentials, tid, namespaceId, Map.of(), List.of(), List.of(), Map.of(),
+        List.of())) {
+      throw new ThriftSecurityException(credentials.getPrincipal(),
+          SecurityErrorCode.PERMISSION_DENIED);
+    }
+
+    KeyExtent start = new KeyExtent(tid, new Text(), null);
     for (Entry<KeyExtent,Tablet> entry : server.getOnlineTablets().tailMap(start).entrySet()) {
       KeyExtent ke = entry.getKey();
-      if (ke.tableId().compareTo(text) == 0) {
+      if (ke.tableId().compareTo(tid) == 0) {
         Tablet tablet = entry.getValue();
         TabletStats stats = tablet.getTabletStats();
         stats.setExtent(ke.toThrift());
@@ -1006,42 +1029,14 @@ public class TabletClientHandler implements TabletServerClientService.Iface,
 
     final KeyExtent extent = KeyExtent.fromThrift(textent);
 
-    synchronized (server.unopenedTablets) {
-      synchronized (server.openingTablets) {
-        synchronized (server.onlineTablets) {
-
-          // Checking if the current tablet is in any of the sets
-          // below is not a strong enough check to catch all overlapping tablets
-          // when splits and fix splits are occurring
-          Set<KeyExtent> unopenedOverlapping =
-              KeyExtent.findOverlapping(extent, server.unopenedTablets);
-          Set<KeyExtent> openingOverlapping =
-              KeyExtent.findOverlapping(extent, server.openingTablets);
-          Set<KeyExtent> onlineOverlapping =
-              KeyExtent.findOverlapping(extent, server.getOnlineTablets());
-
-          Set<KeyExtent> all = new HashSet<>();
-          all.addAll(unopenedOverlapping);
-          all.addAll(openingOverlapping);
-          all.addAll(onlineOverlapping);
-
-          if (!all.isEmpty()) {
-
-            // ignore self, for error logging
-            all.remove(extent);
-
-            if (!all.isEmpty()) {
-              log.error(
-                  "Tablet {} overlaps a previously assigned tablet, possibly due to a recent split. "
-                      + "Overlapping tablets:  Unopened: {}, Opening: {}, Online: {}",
-                  extent, unopenedOverlapping, openingOverlapping, onlineOverlapping);
-            }
-            return;
-          }
-
-          server.unopenedTablets.add(extent);
-        }
-      }
+    TabletAssignmentTracker.Overlapping overlapping =
+        server.assignmentTracker.addUnopenedIfNoOverlap(extent);
+    if (!overlapping.isEmpty()) {
+      log.error(
+          "Tablet {} overlaps a previously assigned tablet, possibly due to a recent split. "
+              + "Overlapping tablets:  Unopened: {}, Opening: {}, Online: {}",
+          extent, overlapping.unopened, overlapping.opening, overlapping.online);
+      return;
     }
 
     TabletLogger.loading(extent, server.getTabletSession());
@@ -1199,11 +1194,12 @@ public class TabletClientHandler implements TabletServerClientService.Iface,
     // handle that more expensive case if needed.
     var tabletsSnapshot = server.getOnlineTablets();
 
-    Map<KeyExtent,Tablet.RefreshSession> refreshSessions = new HashMap<>();
+    Map<KeyExtent,Tablet.RefreshSession> refreshSessions = new HashMap<>(refreshes.size(), 1.0f);
 
     // Created this as synchronized list because it's passed to a lambda that could possibly run in
     // another thread.
-    List<TKeyExtent> unableToRefresh = Collections.synchronizedList(new ArrayList<>());
+    List<TKeyExtent> unableToRefresh =
+        Collections.synchronizedList(new ArrayList<>(refreshes.size()));
 
     for (var tkextent : refreshes) {
       var extent = KeyExtent.fromThrift(tkextent);
@@ -1252,7 +1248,7 @@ public class TabletClientHandler implements TabletServerClientService.Iface,
 
     var tabletsSnapshot = server.getOnlineTablets();
 
-    Map<TKeyExtent,Long> timestamps = new HashMap<>();
+    Map<TKeyExtent,Long> timestamps = new HashMap<>(extents.size(), 1.0f);
 
     for (var textent : extents) {
       var extent = KeyExtent.fromThrift(textent);
@@ -1269,7 +1265,8 @@ public class TabletClientHandler implements TabletServerClientService.Iface,
   public List<String> getActiveLogs(TInfo tinfo, TCredentials credentials) {
     // Might be null if there is no active logger
     LogEntry le = server.logger.getLogEntry();
-    return le == null ? Collections.emptyList() : Collections.singletonList(le.getPath());
+    return le == null ? Collections.emptyList()
+        : Collections.singletonList(le.getPath().toString());
   }
 
   @Override
@@ -1282,8 +1279,7 @@ public class TabletClientHandler implements TabletServerClientService.Iface,
 
   private TSummaries getSummaries(Future<SummaryCollection> future) throws TimeoutException {
     try {
-      SummaryCollection sc =
-          future.get(MAX_TIME_TO_WAIT_FOR_SCAN_RESULT_MILLIS, TimeUnit.MILLISECONDS);
+      SummaryCollection sc = future.get(scanResultWaitTime.get(), TimeUnit.MILLISECONDS);
       return sc.toThrift();
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
@@ -1405,8 +1401,8 @@ public class TabletClientHandler implements TabletServerClientService.Iface,
 
   private void logDurabilityWarning(KeyExtent tablet, Durability durability) {
     if (tablet.isMeta() && durability != Durability.SYNC) {
-      log.warn("Property {} is not set to 'sync' for table {}", Property.TABLE_DURABILITY.getKey(),
-          tablet.tableId());
+      log.warn("Property {} is not set to 'sync', its set to {}, for table {}",
+          Property.TABLE_DURABILITY.getKey(), durability, tablet.tableId());
     }
   }
 }

@@ -25,6 +25,7 @@ import static org.easymock.EasyMock.expectLastCall;
 import static org.easymock.EasyMock.replay;
 import static org.easymock.EasyMock.verify;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.util.ArrayList;
@@ -32,6 +33,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -40,6 +42,7 @@ import org.apache.accumulo.core.client.admin.CompactionConfig;
 import org.apache.accumulo.core.clientImpl.thrift.TInfo;
 import org.apache.accumulo.core.clientImpl.thrift.ThriftSecurityException;
 import org.apache.accumulo.core.compaction.thrift.TCompactionState;
+import org.apache.accumulo.core.compaction.thrift.TDequeuedCompactionJob;
 import org.apache.accumulo.core.compaction.thrift.TExternalCompaction;
 import org.apache.accumulo.core.compaction.thrift.TNextCompactionJob;
 import org.apache.accumulo.core.conf.DefaultConfiguration;
@@ -80,6 +83,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInfo;
 
+import com.google.common.net.HostAndPort;
+
 public class CompactionCoordinatorTest {
 
   private static final ResourceGroupId GROUP_ID = ResourceGroupId.of("R2DQ");
@@ -100,28 +105,19 @@ public class CompactionCoordinatorTest {
     }
 
     @Override
-    protected int countCompactors(ResourceGroupId groupName) {
-      return 3;
+    protected Set<HostAndPort> getCompactors(ResourceGroupId groupName) {
+      return Set.of(HostAndPort.fromString("localhost:10000"),
+          HostAndPort.fromString("localhost:10001"), HostAndPort.fromString("localhost:10002"));
     }
 
     @Override
     protected void startFailureSummaryLogging() {}
 
     @Override
-    protected void startDeadCompactionDetector() {}
-
-    @Override
-    protected void startCompactorZKCleaner(ScheduledThreadPoolExecutor schedExecutor) {}
-
-    @Override
-    protected void startInternalStateCleaner(ScheduledThreadPoolExecutor schedExecutor) {
-      // This is called from CompactionCoordinator.run(). Counting down
-      // the latch will exit the run method
-      this.shutdown.countDown();
-    }
-
-    @Override
     protected void startConfigMonitor(ScheduledThreadPoolExecutor schedExecutor) {}
+
+    @Override
+    protected void startWakeIdleCompactorThread(ScheduledThreadPoolExecutor schedExecutor) {}
 
     @Override
     public void compactionCompleted(TInfo tinfo, TCredentials credentials,
@@ -136,12 +132,12 @@ public class CompactionCoordinatorTest {
     @Override
     protected CompactionMetadata reserveCompaction(ResolvedCompactionJob rcJob,
         String compactorAddress, ExternalCompactionId externalCompactionId) {
-      return createExternalCompactionMetadata(rcJob, compactorAddress, externalCompactionId);
+      return createExternalCompactionMetadata(rcJob, compactorAddress);
     }
 
     @Override
     protected CompactionMetadata createExternalCompactionMetadata(ResolvedCompactionJob job,
-        String compactorAddress, ExternalCompactionId externalCompactionId) {
+        String compactorAddress) {
       FateInstanceType type = FateInstanceType.fromTableId(job.getExtent().tableId());
       FateId fateId = FateId.from(type, UUID.randomUUID());
       return new CompactionMetadata(job.getJobFiles(),
@@ -155,7 +151,7 @@ public class CompactionCoordinatorTest {
         Optional<CompactionConfig> compactionConfig) {
       return new TExternalCompactionJob(externalCompactionId, rcJob.getExtent().toThrift(),
           List.of(), SystemIteratorUtil.toIteratorConfig(List.of()),
-          ecm.getCompactTmpName().getNormalizedPathStr(), ecm.getPropagateDeletes(),
+          ecm.getOutputFile().getNormalizedPathStr(), ecm.getPropagateDeletes(),
           TCompactionKind.valueOf(ecm.getKind().name()),
           FateId.from(FateInstanceType.fromTableId(rcJob.getExtent().tableId()), UUID.randomUUID())
               .toThrift(),
@@ -210,7 +206,6 @@ public class CompactionCoordinatorTest {
   public void testCoordinatorColdStart() throws Exception {
     var coordinator = new TestCoordinator(manager, new ArrayList<>());
     assertEquals(0, coordinator.getJobQueues().getQueuedJobCount());
-    coordinator.run();
     coordinator.shutdown();
 
     assertEquals(0, coordinator.getJobQueues().getQueuedJobCount());
@@ -229,30 +224,36 @@ public class CompactionCoordinatorTest {
 
     var coordinator = new TestCoordinator(manager, new ArrayList<>());
     assertEquals(0, coordinator.getJobQueues().getQueuedJobCount());
-    // Use coordinator.run() to populate the internal data structures. This is tested in a different
-    // test.
-    coordinator.run();
     coordinator.shutdown();
 
     assertEquals(0, coordinator.getJobQueues().getQueuedJobCount());
 
     // Add a job to the job queue
-    CompactionJob job =
-        new CompactionJobImpl((short) 1, GROUP_ID, Collections.emptyList(), CompactionKind.SYSTEM);
-    coordinator.addJobs(tm, Collections.singleton(job));
+    coordinator.getJobQueues().setAllowedGroups(Set.of(GROUP_ID));
+    CompactionJob job1 =
+        new CompactionJobImpl((short) 1, GROUP_ID, Set.of(), CompactionKind.SYSTEM);
+    CompactionJob job2 =
+        new CompactionJobImpl((short) 2, GROUP_ID, Set.of(), CompactionKind.SYSTEM);
+    // should add two jobs to the queue
+    coordinator.addJobs(new TInfo(), rpcCreds,
+        List.of(new ResolvedCompactionJob(job1, tm).toThrift(),
+            new ResolvedCompactionJob(job2, tm).toThrift()));
     CompactionJobPriorityQueue queue = coordinator.getJobQueues().getQueue(GROUP_ID);
-    assertEquals(1, queue.getQueuedJobs());
+    assertEquals(2, queue.getQueuedJobs());
 
     // Get the next job
     ExternalCompactionId eci = ExternalCompactionId.generate(UUID.randomUUID());
-    TNextCompactionJob nextJob = coordinator.getCompactionJob(new TInfo(), rpcCreds,
-        GROUP_ID.toString(), "localhost:10241", eci.toString());
-    assertEquals(3, nextJob.getCompactorCount());
-    TExternalCompactionJob createdJob = nextJob.getJob();
+    TDequeuedCompactionJob unreservedJob =
+        coordinator.getCompactionJob(new TInfo(), rpcCreds, GROUP_ID.toString());
+    assertEquals(3, unreservedJob.getCompactorCount());
+    assertNotNull(unreservedJob.getJob());
+    TNextCompactionJob reservedJob = coordinator.reserveCompactionJob(new TInfo(), rpcCreds,
+        unreservedJob.getJob(), "localhost:10241", eci.toString());
+    TExternalCompactionJob createdJob = reservedJob.getJob();
     assertEquals(eci.toString(), createdJob.getExternalCompactionId());
     assertEquals(ke, KeyExtent.fromThrift(createdJob.getExtent()));
 
-    assertEquals(0, coordinator.getJobQueues().getQueuedJobCount());
+    assertEquals(1, coordinator.getJobQueues().getQueuedJobCount());
 
     verify(tm);
   }
@@ -260,9 +261,9 @@ public class CompactionCoordinatorTest {
   @Test
   public void testGetCompactionJobNoJobs() throws Exception {
     var coordinator = new TestCoordinator(manager, new ArrayList<>());
-    TNextCompactionJob nextJob = coordinator.getCompactionJob(TraceUtil.traceInfo(), rpcCreds,
-        GROUP_ID.toString(), "localhost:10240", UUID.randomUUID().toString());
-    assertEquals(3, nextJob.getCompactorCount());
-    assertNull(nextJob.getJob().getExternalCompactionId());
+    TDequeuedCompactionJob unreservedJob =
+        coordinator.getCompactionJob(TraceUtil.traceInfo(), rpcCreds, GROUP_ID.toString());
+    assertEquals(3, unreservedJob.getCompactorCount());
+    assertNull(unreservedJob.getJob());
   }
 }

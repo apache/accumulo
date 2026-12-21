@@ -21,14 +21,17 @@ package org.apache.accumulo.test.util;
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static java.util.concurrent.TimeUnit.SECONDS;
 
+import java.util.concurrent.Callable;
 import java.util.function.ToIntFunction;
 
 import org.apache.accumulo.core.util.CountDownTimer;
 
+import com.google.common.base.Preconditions;
+
 public class Wait {
 
   public static final long MAX_WAIT_MILLIS = SECONDS.toMillis(30);
-  public static final long SLEEP_MILLIS = 1000;
+  public static final long SLEEP_MILLIS = 250;
 
   /**
    * Get the user-specified timeout.factor value from the system properties. The parsed value must
@@ -58,8 +61,9 @@ public class Wait {
   }
 
   /**
-   * Wait for the provided condition - will throw an IllegalStateException is the wait exceeds the
-   * default wait period of 30 seconds and a retry period of 1 second.
+   * Wait for the provided condition - will throw an IllegalStateException if the wait exceeds the
+   * default wait period of {@link #MAX_WAIT_MILLIS} with a retry period of {@link #SLEEP_MILLIS}.
+   * Both are scaled by the timeout factor.
    *
    * @param condition when condition evaluates true, return from wait
    */
@@ -68,8 +72,48 @@ public class Wait {
   }
 
   /**
-   * Wait for the provided condition - will throw an IllegalStateException is the wait exceeds the
-   * wait duration with a default retry period of 1 second.
+   * Wait for the provided callable to return non-null - will throw an IllegalStateException if the
+   * wait exceeds the default wait period of {@link #MAX_WAIT_MILLIS} with a retry period of
+   * {@link #SLEEP_MILLIS}. Both are scaled by the timeout factor.
+   *
+   * @param callable when condition evaluates to non-null, return from wait
+   * @return the first non-null value returned from the callable
+   */
+  public static <T> T waitUntil(final Callable<T> callable) {
+    return waitUntil(callable, MAX_WAIT_MILLIS);
+  }
+
+  /**
+   * Wait for the provided condition - will throw an IllegalStateException if the wait exceeds the
+   * default wait period of {@link #MAX_WAIT_MILLIS} with a retry period of {@link #SLEEP_MILLIS}.
+   * Both are scaled by the timeout factor.
+   *
+   * @param condition when condition evaluates true, return from wait
+   * @param failMessage optional message to include in IllegalStateException if condition not met
+   *        before expiration.
+   */
+  public static void waitFor(final Condition condition, final String failMessage) {
+    waitFor(condition, MAX_WAIT_MILLIS, SLEEP_MILLIS, failMessage);
+  }
+
+  /**
+   * Wait for the provided callable to return non-null - will throw an IllegalStateException if the
+   * wait exceeds the default wait period of {@link #MAX_WAIT_MILLIS} with a retry period of
+   * {@link #SLEEP_MILLIS}. Both are scaled by the timeout factor.
+   *
+   * @param callable when condition evaluates to non-null, return from wait
+   * @param failMessage optional message to include in IllegalStateException if condition not met
+   *        before expiration.
+   * @return the first non-null value returned from the callable
+   */
+  public static <T> T waitUntil(final Callable<T> callable, final String failMessage) {
+    return waitUntil(callable, MAX_WAIT_MILLIS, SLEEP_MILLIS, failMessage);
+  }
+
+  /**
+   * Wait for the provided condition - will throw an IllegalStateException if the wait exceeds the
+   * given wait duration with a default retry period of {@link #SLEEP_MILLIS}. Both are scaled by
+   * the timeout factor.
    *
    * @param condition when condition evaluates true, return from wait
    * @param duration maximum total time to wait (milliseconds)
@@ -79,8 +123,21 @@ public class Wait {
   }
 
   /**
-   * Wait for the provided condition - will throw an IllegalStateException is the wait exceeds the
-   * wait period.
+   * Wait for the provided callable to return non-null - will throw an IllegalStateException if the
+   * wait exceeds the given wait duration with a default retry period of {@link #SLEEP_MILLIS}. Both
+   * are scaled by the timeout factor.
+   *
+   * @param callable when condition evaluates to non-null, return from wait
+   * @param duration maximum total time to wait (milliseconds)
+   * @return the first non-null value returned from the callable
+   */
+  public static <T> T waitUntil(final Callable<T> callable, final long duration) {
+    return waitUntil(callable, duration, SLEEP_MILLIS);
+  }
+
+  /**
+   * Wait for the provided condition - will throw an IllegalStateException if the wait exceeds the
+   * given wait duration.
    *
    * @param condition when condition evaluates true, return from wait
    * @param duration maximum total time to wait (milliseconds)
@@ -92,8 +149,22 @@ public class Wait {
   }
 
   /**
-   * Wait for the provided condition - will throw an IllegalStateException is the wait exceeds the
-   * wait period.
+   * Wait for the provided callable to return non-null - will throw an IllegalStateException if the
+   * wait exceeds the given wait duration.
+   *
+   * @param callable when condition evaluates to non-null, return from wait
+   * @param duration maximum total time to wait (milliseconds)
+   * @param sleepMillis time to sleep between condition checks
+   * @return the first non-null value returned from the callable
+   */
+  public static <T> T waitUntil(final Callable<T> callable, final long duration,
+      final long sleepMillis) {
+    return waitUntil(callable, duration, sleepMillis, "");
+  }
+
+  /**
+   * Wait for the provided condition - will throw an IllegalStateException if the wait exceeds the
+   * given wait duration.
    *
    * @param condition when condition evaluates true, return from wait
    * @param duration maximum total time to wait (milliseconds)
@@ -103,6 +174,23 @@ public class Wait {
    */
   public static void waitFor(final Condition condition, final long duration, final long sleepMillis,
       final String failMessage) {
+    Callable<String> callable = () -> condition.isSatisfied() ? "" : null;
+    Preconditions.checkState(waitUntil(callable, duration, sleepMillis, failMessage).isEmpty());
+  }
+
+  /**
+   * Wait for the provided callable to return non-null - will throw an IllegalStateException if the
+   * wait exceeds the given wait duration.
+   *
+   * @param callable when condition evaluates to non null, return from wait
+   * @param duration maximum total time to wait (milliseconds)
+   * @param sleepMillis time to sleep between condition checks
+   * @param failMessage optional message to include in IllegalStateException if condition not met
+   *        before expiration.
+   * @return the first non-null value returned from the callable
+   */
+  public static <T> T waitUntil(final Callable<T> callable, final long duration,
+      final long sleepMillis, final String failMessage) {
 
     final int timeoutFactor = getTimeoutFactor(e -> 1); // default to factor of 1
 
@@ -110,23 +198,29 @@ public class Wait {
     final long scaledSleepMillis = multiplyClampToRange(sleepMillis, timeoutFactor);
 
     final CountDownTimer maxWaitTimer = CountDownTimer.startNew(scaledWaitMillis, MILLISECONDS);
-    boolean success;
+    T value = null;
     try {
-      success = condition.isSatisfied();
-      while (!success && !maxWaitTimer.isExpired()) {
+      value = callable.call();
+      while (value == null && !maxWaitTimer.isExpired()) {
         MILLISECONDS.sleep(scaledSleepMillis);
-        success = condition.isSatisfied();
+        value = callable.call();
       }
     } catch (InterruptedException ex) {
       Thread.currentThread().interrupt();
-      throw new IllegalStateException("Interrupted during wait");
+      throw new IllegalStateException(failMessage + " Interrupted during wait", ex);
     } catch (Exception ex) {
       throw new IllegalStateException(failMessage + ". Failed because of exception in condition",
           ex);
     }
-    if (!success) {
+
+    Preconditions.checkArgument(!(value instanceof Boolean),
+        "Use waitFor() instead of waitUntil() for booleans.");
+
+    if (value == null) {
       throw new IllegalStateException(failMessage + ". Timeout exceeded");
     }
+
+    return value;
   }
 
   /**

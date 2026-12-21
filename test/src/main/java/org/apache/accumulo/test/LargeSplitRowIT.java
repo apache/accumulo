@@ -20,13 +20,16 @@ package org.apache.accumulo.test;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.concurrent.TimeUnit.SECONDS;
+import static org.apache.accumulo.core.util.LazySingletons.RANDOM;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import java.time.Duration;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.SortedSet;
@@ -39,6 +42,7 @@ import org.apache.accumulo.core.client.AccumuloException;
 import org.apache.accumulo.core.client.BatchWriter;
 import org.apache.accumulo.core.client.Scanner;
 import org.apache.accumulo.core.client.admin.NewTableConfiguration;
+import org.apache.accumulo.core.clientImpl.ClientContext;
 import org.apache.accumulo.core.clientImpl.Namespace;
 import org.apache.accumulo.core.conf.ConfigurationTypeHelper;
 import org.apache.accumulo.core.conf.Property;
@@ -48,6 +52,7 @@ import org.apache.accumulo.core.data.TableId;
 import org.apache.accumulo.core.data.Value;
 import org.apache.accumulo.core.dataImpl.KeyExtent;
 import org.apache.accumulo.core.metadata.schema.TabletMetadata;
+import org.apache.accumulo.core.metadata.schema.UnSplittableMetadata;
 import org.apache.accumulo.core.security.Authorizations;
 import org.apache.accumulo.server.split.SplitUtils;
 import org.apache.accumulo.test.fate.ManagerRepoIT_SimpleSuite;
@@ -79,6 +84,46 @@ public class LargeSplitRowIT extends SharedMiniClusterBase {
   @Override
   protected Duration defaultTimeout() {
     return Duration.ofMinutes(1);
+  }
+
+  // Test a tablet with a single row that has many columns, should not be able to split this because
+  // there is only one row.
+  @Test
+  public void testManyColumns() throws Exception {
+    final String tableName = getUniqueNames(1)[0];
+    try (AccumuloClient client = Accumulo.newClient().from(getClientProps()).build()) {
+      Map<String,String> props = Map.of(Property.TABLE_SPLIT_THRESHOLD.getKey(), "256K");
+      final String split = "manyCols";
+      TreeSet<Text> splits = new TreeSet<>(List.of(new Text(split)));
+      client.tableOperations().create(tableName,
+          new NewTableConfiguration().setProperties(props).withSplits(splits));
+
+      byte[] data = new byte[1000];
+      // Write 1K columns to a single row with 1K of data in each column. This should create 1M of
+      // data which exceeds the 256K split threshold.
+      try (BatchWriter batchWriter = client.createBatchWriter(tableName)) {
+        for (int f = 0; f < 100; f++) {
+          Mutation m = new Mutation(split);
+          for (int q = 0; q < 10; q++) {
+            RANDOM.get().nextBytes(data);
+            m.at().family(String.format("%03d", f)).qualifier(String.format("%03d", q)).put(data);
+          }
+          batchWriter.addMutation(m);
+        }
+      }
+
+      client.tableOperations().flush(tableName, null, null, true);
+
+      var ctx = (ClientContext) client;
+      var tableId = ctx.getTableId(tableName);
+      var extent = new KeyExtent(tableId, new Text(split), null);
+      Wait.waitFor(() -> ctx.getAmple().readTablet(extent).getUnSplittable() != null);
+      var unsplittable = ctx.getAmple().readTablet(extent).getUnSplittable();
+      assertNotNull(unsplittable);
+      assertEquals(UnSplittableMetadata.Reason.ROW_MANY_COLS, unsplittable.getReason());
+
+      assertEquals(splits, new TreeSet<>(client.tableOperations().listSplits(tableName)));
+    }
   }
 
   // User added split
@@ -179,8 +224,9 @@ public class LargeSplitRowIT extends SharedMiniClusterBase {
       // Verify that the unsplittable column is read correctly
       TabletMetadata tm =
           getCluster().getServerContext().getAmple().readTablet(new KeyExtent(tableId, null, null));
-      assertEquals(tm.getUnSplittable(),
-          SplitUtils.toUnSplittable(getCluster().getServerContext(), tm));
+      assertEquals(UnSplittableMetadata.Reason.LONG_ROW_FIELD, tm.getUnSplittable().getReason());
+      assertTrue(tm.getUnSplittable().hashEquals(SplitUtils
+          .toUnSplittable(getCluster().getServerContext(), tm, tm.getUnSplittable().getReason())));
 
       // Make sure all the data that was put in the table is still correct
       int count = 0;
@@ -316,7 +362,9 @@ public class LargeSplitRowIT extends SharedMiniClusterBase {
       TabletMetadata tm =
           getCluster().getServerContext().getAmple().readTablet(new KeyExtent(tableId, null, null));
       var unsplittable = tm.getUnSplittable();
-      assertEquals(unsplittable, SplitUtils.toUnSplittable(getCluster().getServerContext(), tm));
+      assertEquals(UnSplittableMetadata.Reason.LONG_ROW_FIELD, unsplittable.getReason());
+      assertTrue(unsplittable.hashEquals(SplitUtils.toUnSplittable(getCluster().getServerContext(),
+          tm, unsplittable.getReason())));
 
       // Make sure no splits occurred in the table
       assertTrue(client.tableOperations().listSplits(tableName).isEmpty());
@@ -335,8 +383,8 @@ public class LargeSplitRowIT extends SharedMiniClusterBase {
       // recheck with the computed meta is correct after property update
       tm = getCluster().getServerContext().getAmple()
           .readTablet(new KeyExtent(tableId, null, null));
-      assertEquals(tm.getUnSplittable(),
-          SplitUtils.toUnSplittable(getCluster().getServerContext(), tm));
+      assertEquals(tm.getUnSplittable(), SplitUtils.toUnSplittable(getCluster().getServerContext(),
+          tm, tm.getUnSplittable().getReason()));
 
       // Bump max end row size and verify split occurs and unsplittable column is cleaned up
       client.tableOperations().setProperty(tableName, Property.TABLE_MAX_END_ROW_SIZE.getKey(),

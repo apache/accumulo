@@ -20,20 +20,25 @@ package org.apache.accumulo.core.util.compaction;
 
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static org.apache.accumulo.core.metadata.schema.TabletMetadata.ColumnType.ECOMP;
+import static org.apache.accumulo.core.util.threads.ThreadPoolNames.COMPACTION_COORDINATOR_COMPACTOR_WAKE_POOL;
 import static org.apache.accumulo.core.util.threads.ThreadPoolNames.COMPACTOR_RUNNING_COMPACTIONS_POOL;
 import static org.apache.accumulo.core.util.threads.ThreadPoolNames.COMPACTOR_RUNNING_COMPACTION_IDS_POOL;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 import org.apache.accumulo.core.client.admin.servers.ServerId;
 import org.apache.accumulo.core.clientImpl.ClientContext;
@@ -117,6 +122,23 @@ public class ExternalCompactionUtil {
   }
 
   /**
+   * Get addresses for compactors in the specified group
+   *
+   * @param context client
+   * @param group resource group
+   * @return set of addresses
+   */
+  public static Set<HostAndPort> getCompactorAddrs(ClientContext context, ResourceGroupId group) {
+    Set<HostAndPort> addrs = new HashSet<>();
+    context.getServerPaths()
+        .getCompactor(ResourceGroupPredicate.exact(group), AddressSelector.all(), true)
+        .forEach(slp -> {
+          addrs.add(HostAndPort.fromString(slp.getServer()));
+        });
+    return addrs;
+  }
+
+  /**
    *
    * @param compactor compactor address
    * @param context client context
@@ -169,7 +191,7 @@ public class ExternalCompactionUtil {
   }
 
   private static ExternalCompactionId getRunningCompactionId(HostAndPort compactorAddr,
-      ClientContext context) {
+      ClientContext context, Set<HostAndPort> unresponsive) {
     CompactorService.Client client = null;
     try {
       client = ThriftUtil.getClient(ThriftClientTypes.COMPACTOR, compactorAddr, context);
@@ -179,6 +201,7 @@ public class ExternalCompactionUtil {
       }
     } catch (TException e) {
       LOG.debug("Failed to contact compactor {}", compactorAddr, e);
+      unresponsive.add(compactorAddr);
     } finally {
       ThriftUtil.returnClient(client, context);
     }
@@ -203,6 +226,12 @@ public class ExternalCompactionUtil {
     }
   }
 
+  public static List<ServerId> getCompactionsRunningOnCompactors(ClientContext context,
+      ExecutorService executor, Consumer<TExternalCompaction> consumer)
+      throws InterruptedException {
+    return getCompactionsRunningOnCompactors(context, executor, rg -> true, consumer);
+  }
+
   /**
    * This method returns information from the Compactors about the job that is currently running.
    *
@@ -212,14 +241,15 @@ public class ExternalCompactionUtil {
    * @return list of compactor addresses where RPC failed
    */
   public static List<ServerId> getCompactionsRunningOnCompactors(ClientContext context,
-      ExecutorService executor, Consumer<TExternalCompaction> consumer)
-      throws InterruptedException {
+      ExecutorService executor, Predicate<ResourceGroupId> rgPredicate,
+      Consumer<TExternalCompaction> consumer) throws InterruptedException {
 
-    final List<RpcFuture<TExternalCompaction>> rcFutures = new ArrayList<>();
     final List<ServerId> failures = new ArrayList<>();
+    final Set<ServerId> compactors = context.instanceOperations()
+        .getServers(ServerId.Type.COMPACTOR, rgPredicate, (host, port) -> true);
+    final List<RpcFuture<TExternalCompaction>> rcFutures = new ArrayList<>(compactors.size());
 
     try {
-      Set<ServerId> compactors = context.instanceOperations().getServers(ServerId.Type.COMPACTOR);
       compactors.forEach(s -> {
         final HostAndPort address = HostAndPort.fromParts(s.getHost(), s.getPort());
         Future<TExternalCompaction> future =
@@ -234,8 +264,7 @@ public class ExternalCompactionUtil {
           if (future.isDone()) {
             try {
               TExternalCompaction tec = future.get();
-              if (tec != null && tec.getJob() != null
-                  && tec.getJob().getExternalCompactionId() != null) {
+              if (tec != null) {
                 consumer.accept(tec);
               }
             } catch (ExecutionException e) {
@@ -262,20 +291,25 @@ public class ExternalCompactionUtil {
     }
   }
 
-  public static Set<ExternalCompactionId>
-      getCompactionIdsRunningOnCompactors(ClientContext context) {
+  public record CompactorsRunningSet(Set<ExternalCompactionId> running,
+      Set<HostAndPort> unresponsive) {
+  }
+
+  public static CompactorsRunningSet getCompactionIdsRunningOnCompactors(ClientContext context) {
     final ExecutorService executor = ThreadPools.getServerThreadPools()
         .getPoolBuilder(COMPACTOR_RUNNING_COMPACTION_IDS_POOL).numCoreThreads(16).build();
-    List<Future<ExternalCompactionId>> futures = new ArrayList<>();
 
-    context.getServerPaths().getCompactor(ResourceGroupPredicate.ANY, AddressSelector.all(), true)
-        .forEach(slp -> {
-          final HostAndPort hp = HostAndPort.fromString(slp.getServer());
-          futures.add(executor.submit(() -> getRunningCompactionId(hp, context)));
-        });
+    Set<HostAndPort> unresponsive = Collections.synchronizedSet(new HashSet<>());
+    Set<ServiceLockPath> compactors = context.getServerPaths()
+        .getCompactor(ResourceGroupPredicate.ANY, AddressSelector.all(), true);
+    List<Future<ExternalCompactionId>> futures = new ArrayList<>(compactors.size());
+    compactors.forEach(slp -> {
+      final HostAndPort hp = HostAndPort.fromString(slp.getServer());
+      futures.add(executor.submit(() -> getRunningCompactionId(hp, context, unresponsive)));
+    });
     executor.shutdown();
 
-    HashSet<ExternalCompactionId> runningIds = new HashSet<>();
+    HashSet<ExternalCompactionId> runningIds = new HashSet<>(compactors.size() / 4);
 
     futures.forEach(future -> {
       try {
@@ -291,13 +325,12 @@ public class ExternalCompactionUtil {
       }
     });
 
-    return runningIds;
+    return new CompactorsRunningSet(runningIds, unresponsive);
   }
 
   public static int countCompactors(ResourceGroupId group, ClientContext context) {
     var start = Timer.startNew();
-    int count = context.getServerPaths()
-        .getCompactor(ResourceGroupPredicate.exact(group), AddressSelector.all(), true).size();
+    int count = getCompactorAddrs(context, group).size();
     long elapsed = start.elapsed(MILLISECONDS);
     if (elapsed > 100) {
       LOG.debug("Took {} ms to count {} compactors for {}", elapsed, count, group);
@@ -342,5 +375,38 @@ public class ExternalCompactionUtil {
     } catch (Exception e) {
       throw new IllegalStateException("Exception calling cancel compaction for " + ecid, e);
     }
+  }
+
+  public static void wakeCompactors(ClientContext context, List<HostAndPort> compactors,
+      int threads) {
+    final ExecutorService executor = ThreadPools.getServerThreadPools()
+        .getPoolBuilder(COMPACTION_COORDINATOR_COMPACTOR_WAKE_POOL).numCoreThreads(threads).build();
+    List<Future<?>> futures = new ArrayList<>(compactors.size());
+    compactors.forEach(c -> {
+      futures.add(executor.submit(() -> {
+        CompactorService.Client client = null;
+        try {
+          client = ThriftUtil.getClient(ThriftClientTypes.COMPACTOR, c, context);
+          client.wake(TraceUtil.traceInfo(), context.rpcCreds());
+        } catch (TException e) {
+          LOG.debug("Failed to wake compactor {}", c, e);
+        } finally {
+          ThriftUtil.returnClient(client, context);
+        }
+      }));
+    });
+    executor.shutdown();
+    AtomicLong success = new AtomicLong();
+    AtomicLong failure = new AtomicLong();
+    futures.forEach(f -> {
+      try {
+        f.get();
+        success.incrementAndGet();
+      } catch (InterruptedException | ExecutionException | CancellationException e) {
+        failure.incrementAndGet();
+      }
+    });
+    LOG.info("Attempted to wake {} compactors, succeeded: {}, failed: {}", compactors.size(),
+        success.get(), failure.get());
   }
 }

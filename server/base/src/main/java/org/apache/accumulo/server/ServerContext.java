@@ -39,6 +39,7 @@ import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
 import org.apache.accumulo.core.Constants;
@@ -49,6 +50,8 @@ import org.apache.accumulo.core.clientImpl.ClientContext;
 import org.apache.accumulo.core.clientImpl.ClientInfo;
 import org.apache.accumulo.core.clientImpl.ThriftTransportPool;
 import org.apache.accumulo.core.conf.AccumuloConfiguration;
+import org.apache.accumulo.core.conf.ClientProperty;
+import org.apache.accumulo.core.conf.ConfigurationTypeHelper;
 import org.apache.accumulo.core.conf.DefaultConfiguration;
 import org.apache.accumulo.core.conf.Property;
 import org.apache.accumulo.core.conf.SiteConfiguration;
@@ -58,6 +61,7 @@ import org.apache.accumulo.core.data.NamespaceId;
 import org.apache.accumulo.core.data.ResourceGroupId;
 import org.apache.accumulo.core.data.TableId;
 import org.apache.accumulo.core.lock.ServiceLock;
+import org.apache.accumulo.core.logging.FileOperationsLogger;
 import org.apache.accumulo.core.metadata.schema.Ample;
 import org.apache.accumulo.core.metadata.schema.Ample.DataLevel;
 import org.apache.accumulo.core.metrics.MetricsInfo;
@@ -66,6 +70,9 @@ import org.apache.accumulo.core.spi.crypto.CryptoServiceFactory;
 import org.apache.accumulo.core.util.AddressUtil;
 import org.apache.accumulo.core.util.threads.ThreadPools;
 import org.apache.accumulo.core.util.threads.Threads;
+import org.apache.accumulo.core.zookeeper.ZooCache;
+import org.apache.accumulo.server.compaction.CoordinatorLocationsFactory;
+import org.apache.accumulo.server.compaction.CoordinatorLocationsFactory.CoordinatorLocations;
 import org.apache.accumulo.server.conf.NamespaceConfiguration;
 import org.apache.accumulo.server.conf.ServerConfigurationFactory;
 import org.apache.accumulo.server.conf.TableConfiguration;
@@ -89,6 +96,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.google.common.base.Preconditions;
+import com.google.common.collect.ImmutableSet;
 
 /**
  * Provides a server context for Accumulo server components that operate with the system credentials
@@ -96,6 +104,14 @@ import com.google.common.base.Preconditions;
  */
 public class ServerContext extends ClientContext {
   private static final Logger log = LoggerFactory.getLogger(ServerContext.class);
+
+  // Tools and test fixtures use a broader set than individual server processes.
+  private static final Set<
+      String> DEFAULT_ZOO_CACHE_WATCHER_PATHS =
+          ImmutableSet.<String>builder().addAll(createPersistentWatcherPaths())
+              .add(Constants.ZUSERS, Constants.ZMINI_LOCK, Constants.ZTEST_LOCK,
+                  Constants.ZADMIN_LOCK, Constants.ZRECOVERY, Constants.ZMANAGER_ASSIGNMENTS)
+              .build();
 
   private final ServerInfo info;
   private final ServerDirs serverDirs;
@@ -119,6 +135,8 @@ public class ServerContext extends ClientContext {
   private final AtomicBoolean sharedSchedExecutorCreated = new AtomicBoolean(false);
   private final AtomicBoolean sharedMetadataWriterCreated = new AtomicBoolean(false);
   private final AtomicBoolean sharedUserWriterCreated = new AtomicBoolean(false);
+  private final AtomicReference<CoordinatorLocationsFactory> coordinatorLocationsRef =
+      new AtomicReference<>();
 
   public ServerContext(SiteConfiguration siteConfig) {
     this(ServerInfo.fromServerConfig(siteConfig), ResourceGroupId.DEFAULT);
@@ -128,8 +146,20 @@ public class ServerContext extends ClientContext {
     this(ServerInfo.fromServerConfig(siteConfig), rgid);
   }
 
+  /**
+   * Create a server context with a specific set of ZooKeeper paths to watch via {@link ZooCache}
+   */
+  public ServerContext(SiteConfiguration siteConfig, ResourceGroupId rgid,
+      Set<String> zooCacheWatcherPaths) {
+    this(ServerInfo.fromServerConfig(siteConfig), rgid, zooCacheWatcherPaths);
+  }
+
   private ServerContext(ServerInfo info, ResourceGroupId rgid) {
-    super(info, info.getSiteConfiguration(), Threads.UEH);
+    this(info, rgid, DEFAULT_ZOO_CACHE_WATCHER_PATHS);
+  }
+
+  private ServerContext(ServerInfo info, ResourceGroupId rgid, Set<String> zooCacheWatcherPaths) {
+    super(info, info.getSiteConfiguration(), Threads.UEH, zooCacheWatcherPaths);
     this.info = info;
     serverDirs = info.getServerDirs();
 
@@ -152,9 +182,26 @@ public class ServerContext extends ClientContext {
             SecurityOperation.getAuthenticator(this), SecurityOperation.getPermHandler(this)));
     lowMemoryDetector = memoize(() -> new LowMemoryDetector());
     metricsInfoSupplier = memoize(() -> new MetricsInfoImpl(this));
-
     sharedMetadataWriter = memoize(() -> createSharedConditionalWriter(DataLevel.METADATA));
     sharedUserWriter = memoize(() -> createSharedConditionalWriter(DataLevel.USER));
+    thriftTransportPool = memoize(() -> {
+      LongSupplier maxAgeSupplier = () -> {
+        try {
+          return getTransportPoolMaxAgeMillis();
+        } catch (IllegalStateException e) {
+          if (closed.get()) {
+            // The transport pool has a background thread that may call this supplier in the middle
+            // of closing. This is here to avoid spurious exceptions from race conditions that
+            // happen when closing a client.
+            return ConfigurationTypeHelper
+                .getTimeInMillis(ClientProperty.RPC_TRANSPORT_IDLE_TIMEOUT.getDefaultValue());
+          }
+          throw e;
+        }
+      };
+      return ThriftTransportPool.startNew(maxAgeSupplier, true);
+    });
+    FileOperationsLogger.startLoggingFileSystemMetrics(sharedScheduledThreadPool.get());
   }
 
   /**
@@ -468,11 +515,6 @@ public class ServerContext extends ClientContext {
     return getClientTimeoutInMillis();
   }
 
-  @Override
-  public synchronized ThriftTransportPool getTransportPool() {
-    return getTransportPoolImpl(true);
-  }
-
   public AuditedSecurityOperation getSecurityOperation() {
     return securityOperation.get();
   }
@@ -526,6 +568,15 @@ public class ServerContext extends ClientContext {
 
   public Supplier<ConditionalWriter> getSharedUserWriter() {
     return sharedUserWriter;
+  }
+
+  public CoordinatorLocations getCoordinatorLocations() {
+    var cl = coordinatorLocationsRef.get();
+    if (cl == null) {
+      coordinatorLocationsRef.compareAndSet(null, new CoordinatorLocationsFactory(this));
+      cl = coordinatorLocationsRef.get();
+    }
+    return cl.getLocations();
   }
 
   @Override

@@ -19,6 +19,7 @@
 package org.apache.accumulo.core.fate;
 
 import static java.util.concurrent.TimeUnit.SECONDS;
+import static org.apache.accumulo.core.util.LazySingletons.GSON;
 import static org.apache.accumulo.core.util.threads.ThreadPoolNames.META_DEAD_RESERVATION_CLEANER_POOL;
 import static org.apache.accumulo.core.util.threads.ThreadPoolNames.USER_DEAD_RESERVATION_CLEANER_POOL;
 
@@ -37,7 +38,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
@@ -47,6 +47,7 @@ import org.apache.accumulo.core.conf.AccumuloConfiguration;
 import org.apache.accumulo.core.conf.Property;
 import org.apache.accumulo.core.logging.FateLogger;
 import org.apache.accumulo.core.manager.thrift.TFateOperation;
+import org.apache.accumulo.core.util.CountDownTimer;
 import org.apache.accumulo.core.util.threads.ThreadPools;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -54,7 +55,7 @@ import org.slf4j.LoggerFactory;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Preconditions;
 import com.google.common.collect.Sets;
-import com.google.gson.JsonParser;
+import com.google.gson.reflect.TypeToken;
 
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 
@@ -290,22 +291,45 @@ public class Fate<T> extends FateClient<T> {
   public static Map<Set<FateOperation>,Map.Entry<String,Integer>>
       getPoolConfigurations(AccumuloConfiguration conf, FateInstanceType type) {
     Map<Set<FateOperation>,Map.Entry<String,Integer>> poolConfigs = new HashMap<>();
-    final var json = JsonParser.parseString(conf.get(getFateConfigProp(type))).getAsJsonObject();
+    final var prop = getFateConfigProp(type);
+
+    var typeToken = new TypeToken<Map<String,Map<String,Integer>>>() {};
+    final var json = GSON.get().fromJson(conf.get(prop), typeToken);
+
+    String starName = null;
+    Integer starThreads = null;
 
     for (var entry : json.entrySet()) {
       String fateExecutorName = entry.getKey();
-      var poolConfig = entry.getValue().getAsJsonObject().entrySet().iterator().next();
-      String fateOpsStr = poolConfig.getKey();
-      int poolSize = poolConfig.getValue().getAsInt();
-      String[] fateOpsStrArr = fateOpsStr.split(",");
-      Set<FateOperation> fateOpsSet = Arrays.stream(fateOpsStrArr).map(FateOperation::valueOf)
-          .collect(Collectors.toCollection(TreeSet::new));
+      Map<String,Integer> poolConfig = entry.getValue();
+      var onlyEntry = poolConfig.entrySet().iterator().next();
+      String fateOpsStr = onlyEntry.getKey();
+      int poolSize = onlyEntry.getValue();
+      if (fateOpsStr.trim().equals("*")) {
+        starName = fateExecutorName;
+        starThreads = poolSize;
+      } else {
+        String[] fateOpsStrArr = fateOpsStr.split(",");
+        TreeSet<FateOperation> fateOpsSet = Arrays.stream(fateOpsStrArr).map(FateOperation::valueOf)
+            .collect(Collectors.toCollection(TreeSet::new));
 
-      poolConfigs.put(fateOpsSet,
-          new AbstractMap.SimpleImmutableEntry<>(fateExecutorName, poolSize));
+        poolConfigs.put(Collections.unmodifiableSortedSet(fateOpsSet),
+            new AbstractMap.SimpleImmutableEntry<>(fateExecutorName, poolSize));
+      }
     }
 
-    return poolConfigs;
+    if (starName != null) {
+      Set<FateOperation> starOps = EnumSet.noneOf(FateOperation.class);
+      switch (type) {
+        case USER -> starOps.addAll(FateOperation.getAllUserFateOps());
+        case META -> starOps.addAll(FateOperation.getAllMetaFateOps());
+      }
+      poolConfigs.keySet().forEach(starOps::removeAll);
+      Set<FateOperation> fateOpsSet = Collections.unmodifiableSortedSet(new TreeSet<>(starOps));
+      poolConfigs.put(fateOpsSet, new AbstractMap.SimpleImmutableEntry<>(starName, starThreads));
+    }
+
+    return Collections.unmodifiableMap(poolConfigs);
   }
 
   protected AtomicBoolean getKeepRunning() {
@@ -395,9 +419,8 @@ public class Fate<T> extends FateClient<T> {
    * optionally waits on them. Leaves the fate object in a state where it can still update and read
    * fate data, like add a new fate operation or get the status of an existing fate operation.
    */
-  public void shutdown(long timeout, TimeUnit timeUnit) {
-    log.info("Shutting down {} FATE, waiting: {} seconds", store.type(),
-        TimeUnit.SECONDS.convert(timeout, timeUnit));
+  public void shutdown(Duration timeout) {
+    log.info("Shutting down {} FATE, waiting: {} seconds", store.type(), timeout.toSeconds());
     // important this is set before shutdownNow is called as the background
     // threads will check this to see if shutdown related errors should be ignored.
     if (keepRunning.compareAndSet(true, false)) {
@@ -412,18 +435,17 @@ public class Fate<T> extends FateClient<T> {
       fatePoolsWatcherFuture.cancel(false);
     }
 
-    if (timeout > 0) {
-      long start = System.nanoTime();
+    if (timeout.compareTo(Duration.ZERO) > 0) {
+      final CountDownTimer countdown = CountDownTimer.startNew(timeout);
       try {
-        waitForAllFateExecShutdown(start, timeout, timeUnit);
-        waitForDeadResCleanerShutdown(start, timeout, timeUnit);
+        waitForAllFateExecShutdown(countdown);
+        waitForDeadResCleanerShutdown(countdown);
 
         if (anyFateExecutorIsAlive() || deadResCleanerIsAlive()) {
           log.warn(
-              "Waited for {}ms for all fate {} background threads to stop, but some are still running. "
+              "Waited {}ms for all fate {} background threads to stop, but some are still running. "
                   + "fate executor threads:{} dead reservation cleaner thread:{} ",
-              TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start), store.type(),
-              anyFateExecutorIsAlive(), deadResCleanerIsAlive());
+              timeout.toMillis(), store.type(), anyFateExecutorIsAlive(), deadResCleanerIsAlive());
         }
       } catch (InterruptedException e) {
         Thread.currentThread().interrupt();
@@ -450,7 +472,7 @@ public class Fate<T> extends FateClient<T> {
    * Initiates shutdown of all fate threads and prevents reads and updates of fates persisted data.
    */
   public void close() {
-    shutdown(0, SECONDS);
+    shutdown(Duration.ZERO);
     store.close();
   }
 
@@ -485,18 +507,16 @@ public class Fate<T> extends FateClient<T> {
     return deadResCleanerExecutor != null && !deadResCleanerExecutor.isTerminated();
   }
 
-  private void waitForAllFateExecShutdown(long start, long timeout, TimeUnit timeUnit)
-      throws InterruptedException {
+  private void waitForAllFateExecShutdown(CountDownTimer countdown) throws InterruptedException {
     synchronized (fateExecutors) {
       for (var fateExecutor : fateExecutors) {
-        fateExecutor.waitForShutdown(start, timeout, timeUnit);
+        fateExecutor.waitForShutdown(countdown);
       }
     }
   }
 
-  private void waitForDeadResCleanerShutdown(long start, long timeout, TimeUnit timeUnit)
-      throws InterruptedException {
-    while (((System.nanoTime() - start) < timeUnit.toNanos(timeout)) && deadResCleanerIsAlive()) {
+  private void waitForDeadResCleanerShutdown(CountDownTimer countdown) throws InterruptedException {
+    while (!countdown.isExpired() && deadResCleanerIsAlive()) {
       if (deadResCleanerExecutor != null && !deadResCleanerExecutor.awaitTermination(1, SECONDS)) {
         log.debug("Fate {} is waiting for dead reservation cleaner thread to terminate",
             store.type());

@@ -60,7 +60,6 @@ import org.apache.accumulo.core.metadata.schema.TabletsMetadata;
 import org.apache.accumulo.minicluster.ServerType;
 import org.apache.accumulo.miniclusterImpl.MiniAccumuloConfigImpl;
 import org.apache.accumulo.server.ServerContext;
-import org.apache.accumulo.server.util.FindCompactionTmpFiles;
 import org.apache.accumulo.test.harness.MiniClusterConfigurationCallback;
 import org.apache.accumulo.test.harness.SharedMiniClusterBase;
 import org.apache.accumulo.test.util.Wait;
@@ -100,17 +99,18 @@ public abstract class ExternalCompaction2ITBase extends SharedMiniClusterBase {
       compact(client, table1, 2, GROUP1, false);
 
       // Wait for the compaction to start by waiting for 1 external compaction column
-      Set<ExternalCompactionId> ecids = ExternalCompactionTestUtils
-          .waitForCompactionStartAndReturnEcids(getCluster().getServerContext(), tid);
+      var compactions =
+          ExternalCompactionTestUtils.waitForCompactions(getCluster().getServerContext(), tid);
+      assertEquals(1, compactions.size());
 
       // Confirm that this ECID shows up in RUNNING set
       int matches = ExternalCompactionTestUtils
-          .confirmCompactionRunning(getCluster().getServerContext(), ecids);
+          .confirmCompactionRunning(getCluster().getServerContext(), compactions.keySet());
       assertTrue(matches > 0);
 
-      // Verify that a tmp file is created
-      Wait.waitFor(() -> FindCompactionTmpFiles
-          .findTempFiles(getCluster().getServerContext(), tid.canonical()).size() == 1);
+      // Verify that a compaction file is created
+      var outputFile = compactions.values().iterator().next().getOutputFile().getPath();
+      Wait.waitFor(() -> getCluster().getFileSystem().exists(outputFile));
 
       // ExternalDoNothingCompactor will not compact, it will wait, split the table.
       SortedSet<Text> splits = new TreeSet<>();
@@ -121,14 +121,14 @@ public abstract class ExternalCompaction2ITBase extends SharedMiniClusterBase {
 
       client.tableOperations().addSplits(table1, splits);
 
-      confirmCompactionsNoLongerRunning(getCluster().getServerContext(), ecids);
+      confirmCompactionsNoLongerRunning(getCluster().getServerContext(), compactions.keySet());
 
       // ensure compaction ids were deleted by split operation from metadata table
       try (TabletsMetadata tm = getCluster().getServerContext().getAmple().readTablets()
           .forTable(tid).fetch(ColumnType.ECOMP).build()) {
         Set<ExternalCompactionId> ecids2 = tm.stream()
             .flatMap(t -> t.getExternalCompactions().keySet().stream()).collect(Collectors.toSet());
-        assertTrue(Collections.disjoint(ecids, ecids2));
+        assertTrue(Collections.disjoint(compactions.keySet(), ecids2));
       }
 
       // We need to cancel the compaction or delete the table here because we initiate a user
@@ -137,8 +137,7 @@ public abstract class ExternalCompaction2ITBase extends SharedMiniClusterBase {
       client.tableOperations().cancelCompaction(table1);
 
       // Verify that the tmp file are cleaned up
-      Wait.waitFor(() -> FindCompactionTmpFiles
-          .findTempFiles(getCluster().getServerContext(), tid.canonical()).isEmpty(), 60_000);
+      Wait.waitFor(() -> !getCluster().getFileSystem().exists(outputFile), 60_000);
     }
   }
 
@@ -164,17 +163,18 @@ public abstract class ExternalCompaction2ITBase extends SharedMiniClusterBase {
       t.start();
 
       // Wait for the compaction to start by waiting for 1 external compaction column
-      Set<ExternalCompactionId> ecids = ExternalCompactionTestUtils
-          .waitForCompactionStartAndReturnEcids(getCluster().getServerContext(), tid);
+      var compactions =
+          ExternalCompactionTestUtils.waitForCompactions(getCluster().getServerContext(), tid);
+      assertEquals(1, compactions.size());
 
       // Confirm that this ECID shows up in RUNNING set
       int matches = ExternalCompactionTestUtils
-          .confirmCompactionRunning(getCluster().getServerContext(), ecids);
+          .confirmCompactionRunning(getCluster().getServerContext(), compactions.keySet());
       assertTrue(matches > 0);
 
-      // Verify that a tmp file is created
-      Wait.waitFor(() -> FindCompactionTmpFiles
-          .findTempFiles(getCluster().getServerContext(), tid.canonical()).size() == 1);
+      // Verify that a compaction file is created
+      var outputFile = compactions.values().iterator().next().getOutputFile().getPath();
+      Wait.waitFor(() -> getCluster().getFileSystem().exists(outputFile));
 
       // when the compaction starts it will create a selected files column in the tablet, wait for
       // that to happen
@@ -190,7 +190,7 @@ public abstract class ExternalCompaction2ITBase extends SharedMiniClusterBase {
       assertNotNull(e);
       assertEquals(TableOperationsImpl.COMPACTION_CANCELED_MSG, e.getMessage());
 
-      confirmCompactionsNoLongerRunning(getCluster().getServerContext(), ecids);
+      confirmCompactionsNoLongerRunning(getCluster().getServerContext(), compactions.keySet());
 
       // ensure the canceled compaction deletes any tablet metadata related to the compaction
       while (countTablets(getCluster().getServerContext(), table1,
@@ -199,8 +199,7 @@ public abstract class ExternalCompaction2ITBase extends SharedMiniClusterBase {
       }
 
       // Verify that the tmp file are cleaned up
-      Wait.waitFor(() -> FindCompactionTmpFiles
-          .findTempFiles(getCluster().getServerContext(), tid.canonical()).isEmpty());
+      Wait.waitFor(() -> !getCluster().getFileSystem().exists(outputFile));
     }
   }
 

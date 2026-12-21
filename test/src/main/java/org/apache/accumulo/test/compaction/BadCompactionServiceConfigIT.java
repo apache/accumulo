@@ -20,6 +20,7 @@ package org.apache.accumulo.test.compaction;
 
 import static org.apache.accumulo.core.Constants.DEFAULT_COMPACTION_SERVICE_NAME;
 import static org.apache.accumulo.core.metrics.Metric.COMPACTION_USER_SVC_ERRORS;
+import static org.apache.accumulo.core.metrics.Metric.MANAGER_USER_TGW_ERRORS;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.util.Collections;
@@ -31,6 +32,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
@@ -46,14 +49,12 @@ import org.apache.accumulo.core.data.Value;
 import org.apache.accumulo.core.iterators.Filter;
 import org.apache.accumulo.core.spi.compaction.RatioBasedCompactionPlanner;
 import org.apache.accumulo.core.spi.metrics.LoggingMeterRegistryFactory;
-import org.apache.accumulo.core.util.threads.Threads;
 import org.apache.accumulo.minicluster.ServerType;
 import org.apache.accumulo.miniclusterImpl.MiniAccumuloClusterImpl;
 import org.apache.accumulo.miniclusterImpl.MiniAccumuloConfigImpl;
 import org.apache.accumulo.test.harness.AccumuloClusterHarness;
 import org.apache.accumulo.test.metrics.TestStatsDRegistryFactory;
 import org.apache.accumulo.test.metrics.TestStatsDSink;
-import org.apache.accumulo.test.metrics.TestStatsDSink.Metric;
 import org.apache.accumulo.test.util.Wait;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.io.Text;
@@ -99,7 +100,6 @@ public class BadCompactionServiceConfigIT extends AccumuloClusterHarness {
     // that will be configured to push all metrics to the sink we started.
     cfg.setProperty(Property.GENERAL_MICROMETER_ENABLED, "true");
     cfg.setProperty(Property.GENERAL_MICROMETER_USER_TAGS, "tag1=value1,tag2=value2");
-    cfg.setProperty(Property.GENERAL_MICROMETER_CACHE_METRICS_ENABLED, "true");
     cfg.setProperty(Property.GENERAL_MICROMETER_JVM_METRICS_ENABLED, "true");
     cfg.setProperty("general.custom.metrics.opts.logging.step", "10s");
     String clazzList = LoggingMeterRegistryFactory.class.getName() + ","
@@ -107,6 +107,10 @@ public class BadCompactionServiceConfigIT extends AccumuloClusterHarness {
     cfg.setProperty(Property.GENERAL_MICROMETER_FACTORY, clazzList);
     Map<String,String> sysProps = Map.of(TestStatsDRegistryFactory.SERVER_HOST, "127.0.0.1",
         TestStatsDRegistryFactory.SERVER_PORT, Integer.toString(sink.getPort()));
+    // The bad compaction config will cause a long delay in assigning compaction coordination unless
+    // the following are set to less time.
+    cfg.setProperty(Property.COMPACTION_COORDINATOR_ASSIGNMENT_MIN, "100ms");
+    cfg.setProperty(Property.COMPACTION_COORDINATOR_ASSIGNMENT_MAX, "1s");
     cfg.setSystemProperties(sysProps);
   }
 
@@ -132,35 +136,27 @@ public class BadCompactionServiceConfigIT extends AccumuloClusterHarness {
   @Test
   public void testUsingMisconfiguredService() throws Exception {
 
-    final AtomicBoolean shutdownTailer = new AtomicBoolean(false);
     final AtomicBoolean serviceMisconfigured = new AtomicBoolean(false);
-    final Thread thread = Threads.createNonCriticalThread("metric-tailer", () -> {
-      while (!shutdownTailer.get()) {
-        List<String> statsDMetrics = sink.getLines();
-        for (String s : statsDMetrics) {
-          if (shutdownTailer.get()) {
-            break;
-          }
-          if (s.startsWith(COMPACTION_USER_SVC_ERRORS.getName())) {
-            Metric m = TestStatsDSink.parseStatsDMetric(s);
-            Integer value = Integer.parseInt(m.getValue());
-            if (value == 0) {
-              serviceMisconfigured.set(false);
-            } else if (value == 1) {
-              serviceMisconfigured.set(true);
-            } else {
-              LOG.error("Invalid value received: " + m.getValue());
-            }
-          }
+    final Consumer<TestStatsDSink.Metric> metricConsumer = m -> {
+      final String s = m.getName();
+
+      if (s.startsWith(COMPACTION_USER_SVC_ERRORS.getName())) {
+        Integer value = Integer.parseInt(m.getValue());
+        if (value == 0) {
+          serviceMisconfigured.set(false);
+        } else if (value == 1) {
+          serviceMisconfigured.set(true);
+        } else {
+          LOG.error("Invalid value received: " + m.getValue());
         }
       }
-    });
-    thread.start();
+    };
 
     String table = getUniqueNames(1)[0];
 
     // Create a table that is configured to use a compaction service with bad configuration.
-    try (AccumuloClient client = Accumulo.newClient().from(getClientProps()).build()) {
+    try (AccumuloClient client = Accumulo.newClient().from(getClientProps()).build();
+        var tailer = sink.tail("accumulo", metricConsumer)) {
       NewTableConfiguration ntc = new NewTableConfiguration().setProperties(
           Map.of(Property.TABLE_COMPACTION_DISPATCHER_OPTS.getKey() + "service", "cs1"));
       client.tableOperations().create(table, ntc);
@@ -200,8 +196,6 @@ public class BadCompactionServiceConfigIT extends AccumuloClusterHarness {
         }
       });
 
-      Wait.waitFor(() -> serviceMisconfigured.get() == false);
-
       List<IteratorSetting> iterators =
           Collections.singletonList(new IteratorSetting(100, EverythingFilter.class));
       client.tableOperations().compact(table,
@@ -212,6 +206,7 @@ public class BadCompactionServiceConfigIT extends AccumuloClusterHarness {
         assertEquals(0, scanner.stream().count());
       }
 
+      Wait.waitFor(() -> serviceMisconfigured.get() == false);
       fixerFuture.get();
 
       // misconfigure the service, test how going from good config to bad config works. The test
@@ -236,10 +231,11 @@ public class BadCompactionServiceConfigIT extends AccumuloClusterHarness {
           throw new RuntimeException(e);
         }
       });
-      Wait.waitFor(() -> serviceMisconfigured.get() == false);
 
       client.tableOperations().compact(table,
           new CompactionConfig().setIterators(iterators).setWait(true));
+
+      Wait.waitFor(() -> serviceMisconfigured.get() == false);
 
       // Verify compaction ran.
       try (var scanner = client.createScanner(table)) {
@@ -247,44 +243,38 @@ public class BadCompactionServiceConfigIT extends AccumuloClusterHarness {
       }
 
       fixerFuture.get();
-    } finally {
-      shutdownTailer.set(true);
-      thread.join();
     }
   }
 
   @Test
   public void testUsingNonExistentService() throws Exception {
 
-    final AtomicBoolean shutdownTailer = new AtomicBoolean(false);
     final AtomicBoolean serviceMisconfigured = new AtomicBoolean(false);
-    final Thread thread = Threads.createNonCriticalThread("metric-tailer", () -> {
-      while (!shutdownTailer.get()) {
-        List<String> statsDMetrics = sink.getLines();
-        for (String s : statsDMetrics) {
-          if (shutdownTailer.get()) {
-            break;
-          }
-          if (s.startsWith(COMPACTION_USER_SVC_ERRORS.getName())) {
-            Metric m = TestStatsDSink.parseStatsDMetric(s);
-            Integer value = Integer.parseInt(m.getValue());
-            if (value == 0) {
-              serviceMisconfigured.set(false);
-            } else if (value == 1) {
-              serviceMisconfigured.set(true);
-            } else {
-              LOG.error("Invalid value received: " + m.getValue());
-            }
-          }
+    final AtomicLong tabletErrors = new AtomicLong(0);
+    final Consumer<TestStatsDSink.Metric> metricConsumer = m -> {
+      final String s = m.getName();
+
+      if (s.startsWith(MANAGER_USER_TGW_ERRORS.getName())) {
+        tabletErrors.set(Long.parseLong(m.getValue()));
+      }
+
+      if (s.startsWith(COMPACTION_USER_SVC_ERRORS.getName())) {
+        Integer value = Integer.parseInt(m.getValue());
+        if (value == 0) {
+          serviceMisconfigured.set(false);
+        } else if (value == 1) {
+          serviceMisconfigured.set(true);
+        } else {
+          LOG.error("Invalid value received: " + m.getValue());
         }
       }
-    });
-    thread.start();
+    };
 
     String table = getUniqueNames(1)[0];
 
     // Create a table that is configured to use a compaction service that does not exist
-    try (AccumuloClient client = Accumulo.newClient().from(getClientProps()).build()) {
+    try (AccumuloClient client = Accumulo.newClient().from(getClientProps()).build();
+        var tailer = sink.tail("accumulo", metricConsumer)) {
 
       NewTableConfiguration ntc = new NewTableConfiguration().setProperties(
           Map.of(Property.TABLE_COMPACTION_DISPATCHER_OPTS.getKey() + "service", "cs5"));
@@ -297,6 +287,7 @@ public class BadCompactionServiceConfigIT extends AccumuloClusterHarness {
       client.instanceOperations().setProperty(CSP + "cs1.planner.opts.groups", value);
 
       Wait.waitFor(() -> serviceMisconfigured.get() == false);
+      Wait.waitFor(() -> tabletErrors.get() > 0);
 
       // Add splits so that the tserver logs can manually be inspected to ensure they are not
       // spammed. Not sure how to check this automatically.
@@ -336,9 +327,6 @@ public class BadCompactionServiceConfigIT extends AccumuloClusterHarness {
         }
       });
 
-      Wait.waitFor(() -> fixerFuture.isDone());
-      fixerFuture.get();
-
       List<IteratorSetting> iterators =
           Collections.singletonList(new IteratorSetting(100, EverythingFilter.class));
       client.tableOperations().compact(table,
@@ -349,9 +337,9 @@ public class BadCompactionServiceConfigIT extends AccumuloClusterHarness {
         assertEquals(0, scanner.stream().count());
       }
 
-    } finally {
-      shutdownTailer.set(true);
-      thread.join();
+      fixerFuture.get();
+      Wait.waitFor(() -> tabletErrors.get() == 0);
+
     }
   }
 }

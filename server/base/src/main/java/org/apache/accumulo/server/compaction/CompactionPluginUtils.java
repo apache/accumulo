@@ -73,9 +73,8 @@ import org.apache.accumulo.core.util.compaction.CompactionPlannerInitParams;
 import org.apache.accumulo.core.util.compaction.CompactionServicesConfig;
 import org.apache.accumulo.server.ServerContext;
 import org.apache.accumulo.server.ServiceEnvironmentImpl;
-import org.apache.accumulo.server.tablets.TabletNameGenerator;
 import org.apache.hadoop.conf.Configuration;
-import org.apache.hadoop.fs.FSDataInputStream;
+import org.apache.hadoop.fs.FileStatus;
 import org.apache.hadoop.fs.FileSystem;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -149,9 +148,6 @@ public class CompactionPluginUtils {
           public Collection<Summary> getSummaries(Collection<CompactableFile> files,
               Predicate<SummarizerConfiguration> summarySelector) {
 
-            // ELASTICITY_TODO this may open files for user tables in the manager, need to avoid
-            // this. See #3526
-
             try {
               var tableConf = context.getTableConfiguration(extent.tableId());
 
@@ -160,9 +156,11 @@ public class CompactionPluginUtils {
               for (CompactableFile cf : files) {
                 var file = CompactableFileImpl.toStoredTabletFile(cf);
                 FileSystem fs = context.getVolumeManager().getFileSystemByPath(file.getPath());
+                FileStatus status = fs.getFileStatus(file.getPath());
                 Configuration conf = context.getHadoopConf();
-                RFileSource source = new RFileSource(new FSDataInputStream(fs.open(file.getPath())),
-                    fs.getFileStatus(file.getPath()).getLen(), file.getRange());
+                RFileSource source =
+                    new RFileSource(FileOperations.openFile(fs, file.getPath(), status),
+                        status.getLen(), file.getRange());
 
                 SummaryCollection fsc = SummaryReader
                     .load(conf, source, file.getFileName(), summarySelector, factory,
@@ -191,9 +189,6 @@ public class CompactionPluginUtils {
           @Override
           public Optional<SortedKeyValueIterator<Key,Value>> getSample(CompactableFile cf,
               SamplerConfiguration sc) {
-
-            // ELASTICITY_TODO this may open files for user tables in the manager, need to avoid
-            // this. See #3526
 
             try {
               var file = CompactableFileImpl.toStoredTabletFile(cf);
@@ -298,7 +293,7 @@ public class CompactionPluginUtils {
 
       @Override
       public URI getOutputFile() {
-        return TabletNameGenerator.computeCompactionFileDest(outputFile).getPath().toUri();
+        return outputFile.getPath().toUri();
       }
     });
 

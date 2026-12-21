@@ -102,15 +102,10 @@ class LoadFiles extends AbstractBulkFateOperation {
   @Override
   public long isReady(FateId fateId, FateEnv env) throws Exception {
     log.trace("Starting for {} (tid = {})", bulkInfo.sourceDir, fateId);
-    if (env.onlineTabletServers().isEmpty()) {
-      log.warn("There are no tablet server to process bulkDir import, waiting (fateId = " + fateId
-          + ")");
-      return 100;
-    }
     VolumeManager fs = env.getVolumeManager();
     final Path bulkDir = new Path(bulkInfo.bulkDir);
-    try (LoadMappingIterator lmi =
-        BulkSerialize.getUpdatedLoadMapping(bulkDir.toString(), bulkInfo.tableId, fs::open)) {
+    try (LoadMappingIterator lmi = BulkSerialize.getUpdatedLoadMapping(bulkDir.toString(),
+        bulkInfo.tableId, fs::open, bulkInfo.useFilesInPlace)) {
 
       Loader loader = new Loader(env, bulkInfo.tableId);
 
@@ -165,7 +160,7 @@ class LoadFiles extends AbstractBulkFateOperation {
 
     void load(List<TabletMetadata> tablets, Files files) {
 
-      Map<ReferencedTabletFile,Bulk.FileInfo> toLoad = new HashMap<>();
+      Map<ReferencedTabletFile,Bulk.FileInfo> toLoad = new HashMap<>(files.getSize(), 1.0f);
       for (var fileInfo : files) {
         toLoad.put(new ReferencedTabletFile(new Path(bulkDir, fileInfo.getFileName())), fileInfo);
       }
@@ -223,7 +218,7 @@ class LoadFiles extends AbstractBulkFateOperation {
           continue;
         }
 
-        Map<ReferencedTabletFile,DataFileValue> filesToLoad = new HashMap<>();
+        Map<ReferencedTabletFile,DataFileValue> filesToLoad = new HashMap<>(toLoad.size(), 1.0f);
 
         var tabletTime = TabletTime.getInstance(tablet.getTime());
 
@@ -283,10 +278,7 @@ class LoadFiles extends AbstractBulkFateOperation {
 
     private Map<KeyExtent,Long> allocateTimestamps(List<TabletMetadata> tablets, int numStamps) {
 
-      Map<HostAndPort,List<TKeyExtent>> serversToAsk = new HashMap<>();
-
-      Map<KeyExtent,Long> allTimestamps = new HashMap<>();
-
+      Map<HostAndPort,List<TKeyExtent>> serversToAsk = new HashMap<>(tablets.size());
       for (var tablet : tablets) {
         if (tablet.getLocation() != null && tablet.getLocation().getType() == CURRENT) {
           var location = tablet.getLocation().getHostAndPort();
@@ -295,6 +287,7 @@ class LoadFiles extends AbstractBulkFateOperation {
         }
       }
 
+      Map<KeyExtent,Long> allTimestamps = new HashMap<>(serversToAsk.size());
       for (var entry : serversToAsk.entrySet()) {
         HostAndPort server = entry.getKey();
         List<TKeyExtent> extents = entry.getValue();
@@ -326,7 +319,7 @@ class LoadFiles extends AbstractBulkFateOperation {
         log.trace("{} allocate timestamps request to {} returned {} timestamps", fateId, server,
             timestamps.size());
 
-        var converted = new HashMap<KeyExtent,Long>();
+        var converted = new HashMap<KeyExtent,Long>(timestamps.size(), 1.0f);
         timestamps.forEach((k, v) -> converted.put(KeyExtent.fromThrift(k), v));
         return converted;
       } catch (TException ex) {

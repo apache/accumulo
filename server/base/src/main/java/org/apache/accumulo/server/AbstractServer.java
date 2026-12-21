@@ -47,6 +47,7 @@ import org.apache.accumulo.core.process.thrift.MetricResponse;
 import org.apache.accumulo.core.process.thrift.MetricSource;
 import org.apache.accumulo.core.process.thrift.ServerProcessService;
 import org.apache.accumulo.core.securityImpl.thrift.TCredentials;
+import org.apache.accumulo.core.spi.metrics.AccumuloMonitorMeterRegistryFactory;
 import org.apache.accumulo.core.trace.TraceUtil;
 import org.apache.accumulo.core.util.Halt;
 import org.apache.accumulo.core.util.Timer;
@@ -227,9 +228,10 @@ public abstract class AbstractServer
   public void gracefulShutdown(TCredentials credentials) {
 
     try {
-      if (!context.getSecurityOperation().canPerformSystemActions(credentials)) {
-        log.warn("Ignoring shutdown request, user " + credentials.getPrincipal()
-            + " does not have the appropriate permissions.");
+      if (!getContext().getSecurityOperation().canPerformSystemActions(credentials)) {
+        log.warn("Ignoring shutdown request, user {} does not have the appropriate permissions",
+            credentials.getPrincipal());
+        return;
       }
     } catch (ThriftSecurityException e) {
       log.error(
@@ -242,9 +244,10 @@ public abstract class AbstractServer
       // Don't interrupt the server thread, that will cause
       // IO operations to fail as the servers are finishing
       // their work.
-      log.info("Graceful shutdown initiated.");
+      log.info("Graceful shutdown initiated by user {}", credentials.getPrincipal());
     } else {
-      log.warn("Graceful shutdown previously requested.");
+      log.warn("Graceful shutdown previously requested. Requested again by user {}",
+          credentials.getPrincipal());
     }
   }
 
@@ -293,10 +296,10 @@ public abstract class AbstractServer
       verificationThread.interrupt();
       verificationThread.join();
     }
-    log.info(getClass().getSimpleName() + " process shut down.");
+    log.info("{} process shut down", getClass().getSimpleName());
     Throwable thrown = err.get();
     if (thrown != null) {
-      System.err.println("Uncaught execption in AbstractServer.runServer");
+      System.err.println("Uncaught exception in AbstractServer.runServer");
       thrown.printStackTrace();
       System.err.flush();
       log.error("Uncaught exception ", thrown);
@@ -413,7 +416,8 @@ public abstract class AbstractServer
       mi.getMonitorRegistry().getMeters().forEach(m -> {
         if (m.getId().getName().startsWith("accumulo.")
             || m.getId().getName().equals(Metric.EXECUTOR_COMPLETED.getName())
-            || m.getId().getName().equals(Metric.EXECUTOR_QUEUED.getName())) {
+            || m.getId().getName().equals(Metric.EXECUTOR_QUEUED.getName())
+            || m.getId().getName().equals(Metric.CACHE_SIZE.getName())) {
           if (!this.monitorMetricExclusions.contains(m.getId().getName())) {
             m.match(response::writeMeter, response::writeMeter, response::writeTimer,
                 response::writeDistributionSummary, response::writeLongTaskTimer,
@@ -422,6 +426,10 @@ public abstract class AbstractServer
           }
         }
       });
+    } else {
+      log.warn("getMetrics() called, likely by the Monitor, but {} not configured in property {}",
+          AccumuloMonitorMeterRegistryFactory.class.getName(),
+          Property.GENERAL_MICROMETER_FACTORY.getKey());
     }
 
     builder.clear();

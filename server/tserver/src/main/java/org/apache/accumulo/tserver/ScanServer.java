@@ -83,6 +83,7 @@ import org.apache.accumulo.core.lock.ServiceLockData.ThriftService;
 import org.apache.accumulo.core.lock.ServiceLockPaths.ServiceLockPath;
 import org.apache.accumulo.core.lock.ServiceLockSupport;
 import org.apache.accumulo.core.lock.ServiceLockSupport.ServiceLockWatcher;
+import org.apache.accumulo.core.metadata.RootTable;
 import org.apache.accumulo.core.metadata.ScanServerRefTabletFile;
 import org.apache.accumulo.core.metadata.StoredTabletFile;
 import org.apache.accumulo.core.metadata.schema.Ample;
@@ -213,7 +214,11 @@ public class ScanServer extends AbstractServer
   private volatile String currentAllowedTableRegex;
 
   public ScanServer(ServerOpts opts, String[] args) {
-    super(ServerId.Type.SCAN_SERVER, opts, ServerContext::new, args);
+    super(ServerId.Type.SCAN_SERVER, opts,
+        (siteConfig, rg) -> new ServerContext(siteConfig, rg,
+            Set.of(Constants.ZUSERS, Constants.ZNAMESPACES, Constants.ZTABLES,
+                Constants.ZRESOURCEGROUPS, RootTable.ZROOT_TABLET)),
+        args);
     context = super.getContext();
     LOG.info("Version " + Constants.VERSION);
     LOG.info("Instance " + getContext().getInstanceID());
@@ -382,7 +387,7 @@ public class ScanServer extends AbstractServer
 
     scanMetrics = new TabletServerScanMetrics(resourceManager::getOpenFiles);
     sessionManager.setZombieCountConsumer(scanMetrics::setZombieScanThreads);
-    scanServerMetrics = new ScanServerMetrics(tabletMetadataCache);
+    scanServerMetrics = new ScanServerMetrics(tabletMetadataCache, reservedFiles::size);
     blockCacheMetrics = new BlockCacheMetrics(resourceManager.getIndexCache(),
         resourceManager.getDataCache(), resourceManager.getSummaryCache());
 
@@ -670,7 +675,7 @@ public class ScanServer extends AbstractServer
    */
   private Map<KeyExtent,TabletMetadata> reserveFilesInner(Collection<KeyExtent> extents,
       long myReservationId, Set<KeyExtent> failures) throws AccumuloException {
-    // RFS is an acronym for Reference files for scan
+    // RFFS is an acronym for Reference files for scan
     LOG.debug("RFFS {} ensuring files are referenced for scan of extents {}", myReservationId,
         extents);
 
@@ -695,7 +700,7 @@ public class ScanServer extends AbstractServer
       }
     }
 
-    Map<StoredTabletFile,KeyExtent> allFiles = new HashMap<>();
+    Map<StoredTabletFile,KeyExtent> allFiles = new HashMap<>(extents.size());
 
     tabletsMetadata.forEach((extent, tm) -> {
       tm.getFiles().forEach(file -> allFiles.put(file, extent));
@@ -750,8 +755,8 @@ public class ScanServer extends AbstractServer
 
       for (StoredTabletFile file : allFiles.keySet()) {
         if (!reservedFiles.containsKey(file)) {
-          refs.add(new ScanServerRefTabletFile(serverLockUUID, serverAddress,
-              file.getNormalizedPathStr()));
+          refs.add(new ScanServerRefTabletFile(file.getNormalizedPathStr(), serverAddress,
+              serverLockUUID));
           filesToReserve.add(file);
           tabletsToCheck.add(Objects.requireNonNull(allFiles.get(file)));
           LOG.trace("RFFS {} need to add scan ref for file {}", myReservationId, file);
@@ -856,7 +861,7 @@ public class ScanServer extends AbstractServer
     }
 
     // Convert failures
-    Map<TKeyExtent,List<TRange>> failures = new HashMap<>();
+    Map<TKeyExtent,List<TRange>> failures = new HashMap<>(failedReservations.size(), 1.0f);
     failedReservations.forEach(extent -> {
       failures.put(extent.toThrift(), extents.get(extent));
     });
@@ -1134,7 +1139,7 @@ public class ScanServer extends AbstractServer
       throw new TException("Scan Server batch must include at least one extent");
     }
 
-    final Map<KeyExtent,List<TRange>> batch = new HashMap<>();
+    final Map<KeyExtent,List<TRange>> batch = new HashMap<>(tbatch.size(), 1.0f);
 
     for (Entry<TKeyExtent,List<TRange>> entry : tbatch.entrySet()) {
       KeyExtent extent = getKeyExtent(entry.getKey());
@@ -1150,8 +1155,9 @@ public class ScanServer extends AbstractServer
 
     try (ScanReservation reservation = reserveFilesInstrumented(batch)) {
 
-      HashMap<KeyExtent,TabletBase> tablets = new HashMap<>();
-      reservation.getTabletMetadataExtents().forEach(extent -> {
+      var extents = reservation.getTabletMetadataExtents();
+      HashMap<KeyExtent,TabletBase> tablets = new HashMap<>(extents.size(), 1.0f);
+      extents.forEach(extent -> {
         try {
           tablets.put(extent, reservation.newTablet(this, extent));
         } catch (IOException e) {

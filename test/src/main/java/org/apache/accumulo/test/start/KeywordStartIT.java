@@ -65,7 +65,6 @@ import org.apache.accumulo.server.conf.util.ZooPropEditor;
 import org.apache.accumulo.server.init.Initialize;
 import org.apache.accumulo.server.util.CancelCompaction;
 import org.apache.accumulo.server.util.DumpZookeeper;
-import org.apache.accumulo.server.util.FindCompactionTmpFiles;
 import org.apache.accumulo.server.util.FindOfflineTablets;
 import org.apache.accumulo.server.util.Info;
 import org.apache.accumulo.server.util.ListCompactions;
@@ -204,8 +203,6 @@ public class KeywordStartIT {
         ListOnlineOnDemandTablets.class));
     expectSet.add(
         new CommandInfo(CommandGroups.TABLE, "find-offline-tablets", FindOfflineTablets.class));
-    expectSet.add(
-        new CommandInfo(CommandGroups.COMPACTION, "find-tmp-files", FindCompactionTmpFiles.class));
     expectSet.add(new CommandInfo(CommandGroups.PROCESS, "gc", GCExecutable.class));
     expectSet.add(new CommandInfo(CommandGroups.FILE, "generate-splits", GenerateSplits.class));
     expectSet.add(new CommandInfo(CommandGroups.CLIENT, "help", Help.class));

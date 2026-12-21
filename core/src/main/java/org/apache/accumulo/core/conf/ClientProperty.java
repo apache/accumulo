@@ -86,14 +86,15 @@ public enum ClientProperty {
           + "durability for the ConditionalWriter session. A value of \"default\" will use the"
           + " table's durability setting. ",
       "2.1.0", false),
+  CONDITIONAL_WRITER_MAX_MEMORY("conditional.writer.memory.max", "1G", PropertyType.MEMORY,
+      "The maximum amount of memory a conditional writer can use to buffer mutations.", "4.0.0",
+      false),
 
   // Scanner
   SCANNER_BATCH_SIZE("scanner.batch.size", "1000", PropertyType.COUNT,
       "Number of key/value pairs that will be fetched at time from tablet server", "2.0.0", false),
-
   SCAN_SERVER_SELECTOR("scan.server.selector.impl", ConfigurableScanServerSelector.class.getName(),
       PropertyType.CLASSNAME, "Class used by client to find Scan Servers", "2.1.0", false),
-
   SCAN_SERVER_SELECTOR_OPTS_PREFIX("scan.server.selector.opts.", "", PropertyType.PREFIX,
       "Properties in this category are related to the configuration of the scan.server.selector.impl class",
       "2.1.0", false),
@@ -133,8 +134,8 @@ public enum ClientProperty {
   RPC_TRANSPORT_IDLE_TIMEOUT("rpc.transport.idle.timeout", "3s", PropertyType.TIMEDURATION,
       "The maximum duration to leave idle transports open in the client's transport pool", "2.1.0",
       false),
-
-  ;
+  RPC_SERVER_QUERY_MAX_THREADS("rpc.server.query.max.threads", "256", PropertyType.COUNT,
+      "Maximum number of threads to use for querying servers using RPC", "4.0.0", false);
 
   private final String key;
   private final String defaultValue;
@@ -238,6 +239,20 @@ public enum ClientProperty {
       return false;
     }
     return Boolean.parseBoolean(value);
+  }
+
+  public int getThreads(Properties properties) {
+    checkState(getType() == PropertyType.COUNT,
+        "Invalid type setting bytes. Type must be " + PropertyType.COUNT + ", not " + getType());
+    String value = getValue(properties);
+    return ConfigurationTypeHelper.getNumThreads(value);
+  }
+
+  public long getMemory(Properties properties) {
+    checkState(getType() == PropertyType.MEMORY,
+        "Invalid type setting bytes. Type must be " + PropertyType.MEMORY + ", not " + getType());
+    String value = getValue(properties);
+    return ConfigurationTypeHelper.getFixedMemoryAsBytes(value);
   }
 
   public void setBytes(Properties properties, Long bytes) {
