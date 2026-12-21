@@ -346,7 +346,7 @@ public class TabletServerResourceManager {
     assignmentPool = ThreadPools.getServerThreadPools().createExecutorService(acuConf,
         Property.TSERV_ASSIGNMENT_MAXCONCURRENT, enableMetrics);
     modifyThreadPoolSizesAtRuntime(
-        () -> context.getConfiguration().getCount(Property.TSERV_ASSIGNMENT_MAXCONCURRENT),
+        () -> context.getConfiguration().getThreadCount(Property.TSERV_ASSIGNMENT_MAXCONCURRENT),
         TABLET_ASSIGNMENT_POOL.poolName, assignmentPool);
 
     assignMetaDataPool =
@@ -358,19 +358,19 @@ public class TabletServerResourceManager {
     summaryRetrievalPool = ThreadPools.getServerThreadPools().createExecutorService(acuConf,
         Property.TSERV_SUMMARY_RETRIEVAL_THREADS, enableMetrics);
     modifyThreadPoolSizesAtRuntime(
-        () -> context.getConfiguration().getCount(Property.TSERV_SUMMARY_RETRIEVAL_THREADS),
+        () -> context.getConfiguration().getThreadCount(Property.TSERV_SUMMARY_RETRIEVAL_THREADS),
         TSERVER_SUMMARY_FILE_RETRIEVER_POOL.poolName, summaryRetrievalPool);
 
     summaryRemotePool = ThreadPools.getServerThreadPools().createExecutorService(acuConf,
         Property.TSERV_SUMMARY_REMOTE_THREADS, enableMetrics);
     modifyThreadPoolSizesAtRuntime(
-        () -> context.getConfiguration().getCount(Property.TSERV_SUMMARY_REMOTE_THREADS),
+        () -> context.getConfiguration().getThreadCount(Property.TSERV_SUMMARY_REMOTE_THREADS),
         TSERVER_SUMMARY_REMOTE_POOL.poolName, summaryRemotePool);
 
     summaryPartitionPool = ThreadPools.getServerThreadPools().createExecutorService(acuConf,
         Property.TSERV_SUMMARY_PARTITION_THREADS, enableMetrics);
     modifyThreadPoolSizesAtRuntime(
-        () -> context.getConfiguration().getCount(Property.TSERV_SUMMARY_PARTITION_THREADS),
+        () -> context.getConfiguration().getThreadCount(Property.TSERV_SUMMARY_PARTITION_THREADS),
         TSERVER_SUMMARY_PARTITION_POOL.poolName, summaryPartitionPool);
 
     boolean isScanServer = (tserver instanceof ScanServer);
@@ -397,19 +397,22 @@ public class TabletServerResourceManager {
     var rootConditionalPool = ThreadPools.getServerThreadPools().createExecutorService(acuConf,
         Property.TSERV_CONDITIONAL_UPDATE_THREADS_ROOT, enableMetrics);
     modifyThreadPoolSizesAtRuntime(
-        () -> context.getConfiguration().getCount(Property.TSERV_CONDITIONAL_UPDATE_THREADS_ROOT),
+        () -> context.getConfiguration()
+            .getThreadCount(Property.TSERV_CONDITIONAL_UPDATE_THREADS_ROOT),
         TSERVER_CONDITIONAL_UPDATE_ROOT_POOL.poolName, rootConditionalPool);
 
     var metaConditionalPool = ThreadPools.getServerThreadPools().createExecutorService(acuConf,
         Property.TSERV_CONDITIONAL_UPDATE_THREADS_META, enableMetrics);
     modifyThreadPoolSizesAtRuntime(
-        () -> context.getConfiguration().getCount(Property.TSERV_CONDITIONAL_UPDATE_THREADS_META),
+        () -> context.getConfiguration()
+            .getThreadCount(Property.TSERV_CONDITIONAL_UPDATE_THREADS_META),
         TSERVER_CONDITIONAL_UPDATE_META_POOL.poolName, metaConditionalPool);
 
     var userConditionalPool = ThreadPools.getServerThreadPools().createExecutorService(acuConf,
         Property.TSERV_CONDITIONAL_UPDATE_THREADS_USER, enableMetrics);
     modifyThreadPoolSizesAtRuntime(
-        () -> context.getConfiguration().getCount(Property.TSERV_CONDITIONAL_UPDATE_THREADS_USER),
+        () -> context.getConfiguration()
+            .getThreadCount(Property.TSERV_CONDITIONAL_UPDATE_THREADS_USER),
         TSERVER_CONDITIONAL_UPDATE_USER_POOL.poolName, userConditionalPool);
 
     conditionalMutationExecutors = Map.of(Ample.DataLevel.ROOT, rootConditionalPool,

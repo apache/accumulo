@@ -151,10 +151,12 @@ public class FateWorkerEnv implements FateEnv {
   FateWorkerEnv(ServerContext ctx, ServiceLock lock, LiveTServerSet liveTserverSet) {
     this.ctx = ctx;
     this.refreshPool = ThreadPools.getServerThreadPools().getPoolBuilder("Tablet refresh ")
-        .numCoreThreads(ctx.getConfiguration().getCount(Property.MANAGER_TABLET_REFRESH_MINTHREADS))
-        .numMaxThreads(ctx.getConfiguration().getCount(Property.MANAGER_TABLET_REFRESH_MAXTHREADS))
+        .numCoreThreads(
+            ctx.getConfiguration().getThreadCount(Property.MANAGER_TABLET_REFRESH_MINTHREADS))
+        .numMaxThreads(
+            ctx.getConfiguration().getThreadCount(Property.MANAGER_TABLET_REFRESH_MAXTHREADS))
         .build();
-    int poolSize = ctx.getConfiguration().getCount(Property.MANAGER_RENAME_THREADS);
+    int poolSize = ctx.getConfiguration().getThreadCount(Property.MANAGER_RENAME_THREADS);
     this.renamePool = ThreadPools.getServerThreadPools().getPoolBuilder(FILE_RENAME_POOL.poolName)
         .numCoreThreads(poolSize).build();
     this.serviceLock = lock;

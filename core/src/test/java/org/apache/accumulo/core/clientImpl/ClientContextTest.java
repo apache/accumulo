@@ -123,8 +123,7 @@ public class ClientContextTest {
     assertEquals(expectedTimeout, Long.MAX_VALUE);
     assertEquals(expectedTimeout, batchWriterConfig.getTimeout(MILLISECONDS));
 
-    int expectedThreads =
-        Integer.parseInt(ClientProperty.BATCH_WRITER_THREADS_MAX.getDefaultValue());
+    int expectedThreads = ClientProperty.BATCH_WRITER_THREADS_MAX.getThreads(props);
     assertEquals(expectedThreads, batchWriterConfig.getMaxWriteThreads());
 
     Durability expectedDurability =
@@ -156,7 +155,7 @@ public class ClientContextTest {
     assertEquals(15, batchWriterConfig.getTimeout(SECONDS));
     assertEquals(15000, batchWriterConfig.getTimeout(MILLISECONDS));
 
-    long expectedThreads = ClientProperty.BATCH_WRITER_THREADS_MAX.getInteger(props);
+    int expectedThreads = ClientProperty.BATCH_WRITER_THREADS_MAX.getThreads(props);
     assertEquals(expectedThreads, batchWriterConfig.getMaxWriteThreads());
 
     Durability expectedDurability =
@@ -181,8 +180,7 @@ public class ClientContextTest {
     assertEquals(expectedTimeout, Long.MAX_VALUE);
     assertEquals(expectedTimeout, conditionalWriterConfig.getTimeout(MILLISECONDS));
 
-    int expectedThreads =
-        Integer.parseInt(ClientProperty.CONDITIONAL_WRITER_THREADS_MAX.getDefaultValue());
+    int expectedThreads = ClientProperty.CONDITIONAL_WRITER_THREADS_MAX.getThreads(props);
     assertEquals(expectedThreads, conditionalWriterConfig.getMaxWriteThreads());
 
     Durability expectedDurability = Durability
@@ -207,7 +205,7 @@ public class ClientContextTest {
     assertEquals(17, conditionalWriterConfig.getTimeout(SECONDS));
     assertEquals(17000, conditionalWriterConfig.getTimeout(MILLISECONDS));
 
-    long expectedThreads = ClientProperty.CONDITIONAL_WRITER_THREADS_MAX.getInteger(props);
+    int expectedThreads = ClientProperty.CONDITIONAL_WRITER_THREADS_MAX.getThreads(props);
     assertEquals(expectedThreads, conditionalWriterConfig.getMaxWriteThreads());
 
     Durability expectedDurability = Durability
