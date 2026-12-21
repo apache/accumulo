@@ -447,11 +447,13 @@ public class ConditionalWriterImpl implements ConditionalWriter {
       memory += mut.numBytes();
     }
 
-    if (log.isTraceEnabled()) {
-      log.trace("Reserving memory tableId:{} bytes:{} mutations:{} bytesReserved:{}.", tableId,
-          memory, mutationList.size(), memoryLimiter.memoryUsed());
+    if (!mutationList.isEmpty()) {
+      if (log.isTraceEnabled()) {
+        log.trace("Reserving memory tableId:{} bytes:{} mutations:{} bytesReserved:{}.", tableId,
+            memory, mutationList.size(), memoryLimiter.memoryUsed());
+      }
+      memoryLimiter.useMemory(memory, () -> queue(mutationList));
     }
-    memoryLimiter.useMemory(memory, () -> queue(mutationList));
 
     return new RQIterator(resultQueue, count);
   }
