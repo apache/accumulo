@@ -632,6 +632,8 @@ public abstract class AccumuloConfiguration implements Iterable<Entry<String,Str
 
       Preconditions.checkArgument(threads != null,
           "Scan resource %s is missing required option: %s", name, SCAN_EXEC_THREADS);
+      Preconditions.checkArgument(threads > 0, "Scan resource %s must have at least 1 thread",
+          name);
 
       scanResources.add(new ScanExecutorConfig(name, threads,
           prio == null ? OptionalInt.empty() : OptionalInt.of(prio),

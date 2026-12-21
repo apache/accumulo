@@ -226,6 +226,7 @@ public class ConfigurationTypeHelper {
     if (threads.isBlank()) {
       throw new IllegalArgumentException("Threads value cannot be empty or blank");
     }
+    threads = threads.trim();
     int nThreads;
     if (threads.toUpperCase().endsWith("C")) {
       nThreads = Math.multiplyExact(Runtime.getRuntime().availableProcessors(),

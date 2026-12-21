@@ -258,7 +258,7 @@ public class ThreadPools {
    */
   public static void resizePool(final ThreadPoolExecutor pool, final AccumuloConfiguration conf,
       final Property p) {
-    resizePool(pool, () -> conf.getCount(p), p.getKey());
+    resizePool(pool, () -> conf.getThreadCount(p), p.getKey());
   }
 
   private final UncaughtExceptionHandler handler;
