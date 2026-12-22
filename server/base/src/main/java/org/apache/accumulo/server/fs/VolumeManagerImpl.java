@@ -26,16 +26,20 @@ import java.net.URI;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Objects;
 import java.util.Set;
+import java.util.SortedMap;
+import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -77,8 +81,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.github.benmanes.caffeine.cache.Cache;
-import com.google.common.collect.HashMultimap;
-import com.google.common.collect.Multimap;
+import com.google.common.annotations.VisibleForTesting;
+import com.google.common.base.Preconditions;
 import com.google.common.util.concurrent.MoreExecutors;
 
 public class VolumeManagerImpl implements VolumeManager {
@@ -91,18 +95,23 @@ public class VolumeManagerImpl implements VolumeManager {
       Caches.getInstance().createNewBuilder(CacheName.VOLUME_HDFS_CONFIGS, false)
           .expireAfterWrite(24, TimeUnit.HOURS).build();
 
-  private final Map<String,Volume> volumesByName;
-  private final Multimap<URI,Volume> volumesByFileSystemUri;
+  private final List<Volume> volumes;
+  private final SortedMap<String,Volume> volumesByName;
   private final Set<Volume> bulkDeleteVolumes;
   private final VolumeChooser chooser;
-  private final AccumuloConfiguration conf;
   private final Configuration hadoopConf;
 
   protected VolumeManagerImpl(Map<String,Volume> volumes, AccumuloConfiguration conf,
       Configuration hadoopConf) {
-    this.volumesByName = volumes;
-    // We may have multiple directories used in a single FileSystem (e.g. testing)
-    this.volumesByFileSystemUri = invertVolumesByFileSystem(volumesByName);
+    // This may be a linked hash map, so maintain the order of the volumes
+    this.volumes = List.copyOf(volumes.values());
+    // Put in reverse order so the longest nested path sorts first
+    this.volumesByName = new TreeMap<>(Comparator.reverseOrder());
+    volumes.forEach((uri, volume) -> {
+      // use path to normalize keys in the same way as they are normalized for lookup
+      var key = uri.isEmpty() ? uri : new Path(uri).toString();
+      volumesByName.put(key, volume);
+    });
 
     this.bulkDeleteVolumes = new HashSet<>();
     for (Volume v : volumes.values()) {
@@ -141,14 +150,7 @@ public class VolumeManagerImpl implements VolumeManager {
           "Failed to load volume chooser specified by " + Property.GENERAL_VOLUME_CHOOSER);
     }
     chooser = chooser1;
-    this.conf = conf;
     this.hadoopConf = hadoopConf;
-  }
-
-  private Multimap<URI,Volume> invertVolumesByFileSystem(Map<String,Volume> forward) {
-    Multimap<URI,Volume> inverted = HashMultimap.create();
-    forward.values().forEach(volume -> inverted.put(volume.getFileSystem().getUri(), volume));
-    return inverted;
   }
 
   // for testing only
@@ -164,7 +166,7 @@ public class VolumeManagerImpl implements VolumeManager {
   @Override
   public void close() throws IOException {
     IOException ex = null;
-    for (Volume volume : volumesByName.values()) {
+    for (Volume volume : volumes) {
       try {
         volume.getFileSystem().close();
       } catch (IOException e) {
@@ -272,7 +274,7 @@ public class VolumeManagerImpl implements VolumeManager {
     final List<Future<Void>> futures = new LinkedList<>();
 
     for (Path p : paths) {
-      Volume v = getVolumeForPath(p);
+      Volume v = findVolume(p);
       if (v != null && this.bulkDeleteVolumes.contains(v)) {
         pathsSupportingBulkDelete.computeIfAbsent(v, (k) -> new ArrayList<Path>()).add(p);
       } else {
@@ -392,54 +394,34 @@ public class VolumeManagerImpl implements VolumeManager {
     return getFileSystemByPath(path).getFileStatus(path);
   }
 
-  @Override
-  public FileSystem getFileSystemByPath(Path path) {
-    FileSystem desiredFs;
-    try {
-      Configuration volumeConfig = hadoopConf;
-      for (String vol : volumesByName.keySet()) {
-        if (path.toString().startsWith(vol)) {
-          volumeConfig = getVolumeManagerConfiguration(conf, hadoopConf, vol);
-          break;
-        }
-      }
-      desiredFs = requireNonNull(path).getFileSystem(volumeConfig);
-    } catch (IOException ex) {
-      throw new UncheckedIOException(ex);
+  @VisibleForTesting
+  Volume findVolume(Path path) {
+    var strPath = path.toString();
+    // find the longest matching volume prefix
+    var entrySet = volumesByName.tailMap(strPath).entrySet();
+    var entry = entrySet.isEmpty() ? null : entrySet.iterator().next();
+    if (entry != null && strPath.startsWith(entry.getKey())) {
+      var vol = entry.getValue();
+      // Do a comprehensive check to ensure this prefix optimization is working correctly.
+      Preconditions.checkState(vol.containsPath(path), "%s not contained by %s", path, vol);
+      return vol;
     }
-    URI desiredFsUri = desiredFs.getUri();
-    Collection<Volume> candidateVolumes = volumesByFileSystemUri.get(desiredFsUri);
-    if (candidateVolumes != null) {
-      return candidateVolumes.stream().filter(volume -> volume.containsPath(path))
-          .map(Volume::getFileSystem).findFirst().orElse(desiredFs);
-    } else {
-      log.debug("Could not determine volume for Path: {}", path);
-      return desiredFs;
-    }
+
+    log.debug("Could not determine volume for Path: {}", path);
+    return null;
   }
 
-  private Volume getVolumeForPath(Path path) {
-    FileSystem desiredFs;
-    try {
-      Configuration volumeConfig = hadoopConf;
-      for (String vol : volumesByName.keySet()) {
-        if (path.toString().startsWith(vol)) {
-          volumeConfig = getVolumeManagerConfiguration(conf, hadoopConf, vol);
-          break;
-        }
+  @Override
+  public FileSystem getFileSystemByPath(Path path) {
+    var volume = findVolume(path);
+    if (volume == null) {
+      try {
+        return path.getFileSystem(hadoopConf);
+      } catch (IOException e) {
+        throw new UncheckedIOException(e);
       }
-      desiredFs = requireNonNull(path).getFileSystem(volumeConfig);
-    } catch (IOException ex) {
-      throw new UncheckedIOException(ex);
-    }
-    URI desiredFsUri = desiredFs.getUri();
-    Collection<Volume> candidateVolumes = volumesByFileSystemUri.get(desiredFsUri);
-    if (candidateVolumes != null) {
-      return candidateVolumes.stream().filter(volume -> volume.containsPath(path)).findFirst()
-          .orElse(null);
     } else {
-      log.debug("Could not determine volume for Path: {}", path);
-      return null;
+      return volume.getFileSystem();
     }
   }
 
@@ -597,7 +579,7 @@ public class VolumeManagerImpl implements VolumeManager {
 
   public static VolumeManager get(AccumuloConfiguration conf, final Configuration hadoopConf)
       throws IOException {
-    final Map<String,Volume> volumes = new HashMap<>();
+    final Map<String,Volume> volumes = new LinkedHashMap<>();
 
     Set<String> volumeStrings = VolumeConfiguration.getVolumeUris(conf);
 
@@ -640,7 +622,7 @@ public class VolumeManagerImpl implements VolumeManager {
 
   @Override
   public boolean isReady() throws IOException {
-    for (Volume volume : volumesByName.values()) {
+    for (Volume volume : volumes) {
       final FileSystem fs = volume.getFileSystem();
       if (fs instanceof DistributedFileSystem && inSafeMode((DistributedFileSystem) fs)) {
         return false;
@@ -714,6 +696,6 @@ public class VolumeManagerImpl implements VolumeManager {
 
   @Override
   public Collection<Volume> getVolumes() {
-    return volumesByName.values();
+    return volumes;
   }
 }
