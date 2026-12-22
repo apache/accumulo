@@ -102,42 +102,8 @@ public class InformationFetcher implements RemovalListener<ServerId,MetricRespon
 
   private static final Logger LOG = LoggerFactory.getLogger(InformationFetcher.class);
 
-  public static class InstanceSummary {
-    private final String instanceName;
-    private final String instanceUUID;
-    private final Set<String> zooKeepers;
-    private final Set<String> volumes;
-    private final String version;
-
-    public InstanceSummary(String instanceName, String instanceUUID, Set<String> zooKeepers,
-        Set<String> volumes, String version) {
-      super();
-      this.instanceName = instanceName;
-      this.instanceUUID = instanceUUID;
-      this.zooKeepers = zooKeepers;
-      this.volumes = volumes;
-      this.version = version;
-    }
-
-    public String getInstanceName() {
-      return instanceName;
-    }
-
-    public String getInstanceUUID() {
-      return instanceUUID;
-    }
-
-    public Set<String> getZooKeepers() {
-      return zooKeepers;
-    }
-
-    public Set<String> getVolumes() {
-      return volumes;
-    }
-
-    public String getVersion() {
-      return version;
-    }
+  public record InstanceSummary(String instanceName, String instanceUUID, Set<String> zooKeepers,
+      Set<String> volumes, String version) {
   }
 
   record UpdateTaskFuture(Future<?> future, UpdateTask<?> task) {
