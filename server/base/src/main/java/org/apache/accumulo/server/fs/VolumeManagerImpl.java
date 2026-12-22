@@ -274,7 +274,7 @@ public class VolumeManagerImpl implements VolumeManager {
     final List<Future<Void>> futures = new LinkedList<>();
 
     for (Path p : paths) {
-      Volume v = getVolumeForPath(p);
+      Volume v = findVolume(p);
       if (v != null && this.bulkDeleteVolumes.contains(v)) {
         pathsSupportingBulkDelete.computeIfAbsent(v, (k) -> new ArrayList<Path>()).add(p);
       } else {
@@ -407,6 +407,7 @@ public class VolumeManagerImpl implements VolumeManager {
       return vol;
     }
 
+    log.debug("Could not determine volume for Path: {}", path);
     return null;
   }
 
@@ -414,7 +415,6 @@ public class VolumeManagerImpl implements VolumeManager {
   public FileSystem getFileSystemByPath(Path path) {
     var volume = findVolume(path);
     if (volume == null) {
-      log.debug("Could not determine volume for Path: {}", path);
       try {
         return path.getFileSystem(hadoopConf);
       } catch (IOException e) {
@@ -422,16 +422,6 @@ public class VolumeManagerImpl implements VolumeManager {
       }
     } else {
       return volume.getFileSystem();
-    }
-  }
-
-  private Volume getVolumeForPath(Path path) {
-    var volume = findVolume(path);
-    if (volume == null) {
-      log.debug("Could not determine volume for Path: {}", path);
-      return null;
-    } else {
-      return volume;
     }
   }
 
