@@ -31,6 +31,7 @@ import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
@@ -107,7 +108,8 @@ public class VolumeManagerImpl implements VolumeManager {
     // Put in reverse order so the longest nested path sorts first
     this.volumesByName = new TreeMap<>(Comparator.reverseOrder());
     volumes.forEach((uri, volume) -> {
-      volumesByName.put(VolumeImpl.stripTrailingSlashes(uri), volume);
+      // use path to normalize keys in the same way as they are normalized for lookup
+      volumesByName.put(new Path(uri).toString(), volume);
     });
 
     this.bulkDeleteVolumes = new HashSet<>();
@@ -586,7 +588,7 @@ public class VolumeManagerImpl implements VolumeManager {
 
   public static VolumeManager get(AccumuloConfiguration conf, final Configuration hadoopConf)
       throws IOException {
-    final Map<String,Volume> volumes = new HashMap<>();
+    final Map<String,Volume> volumes = new LinkedHashMap<>();
 
     Set<String> volumeStrings = VolumeConfiguration.getVolumeUris(conf);
 

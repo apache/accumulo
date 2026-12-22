@@ -72,14 +72,17 @@ public class VolumeManagerImplTest {
     final String vol1 = "hdfs://127.0.0.1/accumulo/";
     final String vol2 = "hdfs://127.0.0.1/accumulo/vol2/";
     final String vol3 = "hdfs://10.0.0.1/accumulo";
+    final String vol4 = "hdfs://10.0.0.2//data//accumulo//";
 
     ConfigurationCopy conf = new ConfigurationCopy();
-    conf.set(Property.INSTANCE_VOLUMES, String.join(",", vol1, vol2, vol3));
+    conf.set(Property.INSTANCE_VOLUMES, String.join(",", vol1, vol2, vol3, vol4));
     conf.set(Property.GENERAL_VOLUME_CHOOSER, Property.GENERAL_VOLUME_CHOOSER.getDefaultValue());
 
     var vm = (VolumeManagerImpl) VolumeManagerImpl.get(conf, hadoopConf);
 
-    for (var vol : List.of(vol1, vol2, vol3)) {
+    assertEquals(new Path(vol1).toString(), new Path(vm.getFirst().toString()).toString());
+
+    for (var vol : List.of(vol1, vol2, vol3, vol4)) {
       var volPath = new Path(vol);
       assertEquals(volPath, new Path(vm.findVolume(volPath).toString()));
       var tabletFile = new Path(vol + "/tables/10/t-9000/F00002.rf");
