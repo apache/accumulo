@@ -63,9 +63,12 @@ import org.apache.accumulo.core.metadata.StoredTabletFile;
 import org.apache.accumulo.core.metadata.schema.DataFileValue;
 import org.apache.accumulo.core.sample.impl.SamplerConfigurationImpl;
 import org.apache.accumulo.core.spi.common.ServiceEnvironment;
+import org.apache.accumulo.core.spi.compaction.CompactionDispatch;
 import org.apache.accumulo.core.spi.compaction.CompactionDispatcher;
+import org.apache.accumulo.core.spi.compaction.CompactionKind;
 import org.apache.accumulo.core.spi.compaction.CompactionPlanner;
 import org.apache.accumulo.core.spi.compaction.CompactionServiceId;
+import org.apache.accumulo.core.spi.compaction.CompactionServices;
 import org.apache.accumulo.core.summary.SummarizerFactory;
 import org.apache.accumulo.core.summary.SummaryCollection;
 import org.apache.accumulo.core.summary.SummaryReader;
@@ -352,8 +355,17 @@ public class CompactionPluginUtils {
    */
   public static Set<String> getConfiguredCompactionResourceGroups(ServerContext ctx)
       throws ReflectiveOperationException {
+    return getCompactionResourceGroupsByService(ctx).values().stream().flatMap(Set::stream)
+        .collect(Collectors.toSet());
+  }
 
-    Set<String> groups = new HashSet<>();
+  /**
+   * Returns the resource groups each configured compaction service could use.
+   */
+  public static Map<CompactionServiceId,Set<String>>
+      getCompactionResourceGroupsByService(ServerContext ctx) throws ReflectiveOperationException {
+
+    Map<CompactionServiceId,Set<String>> groups = new HashMap<>();
     AccumuloConfiguration config = ctx.getConfiguration();
     CompactionServicesConfig servicesConfig = new CompactionServicesConfig(config);
 
@@ -365,14 +377,57 @@ public class CompactionPluginUtils {
           Class.forName(plannerClassName).asSubclass(CompactionPlanner.class);
       CompactionPlanner planner = plannerClass.getDeclaredConstructor().newInstance();
 
-      var initParams = new CompactionPlannerInitParams(CompactionServiceId.of(serviceId),
+      CompactionServiceId compactionServiceId = CompactionServiceId.of(serviceId);
+      var initParams = new CompactionPlannerInitParams(compactionServiceId,
           servicesConfig.getPlannerPrefix(serviceId), servicesConfig.getOptions().get(serviceId),
           new ServiceEnvironmentImpl(ctx));
 
       planner.init(initParams);
 
-      initParams.getRequestedGroups().stream().map(AbstractId::canonical).forEach(groups::add);
+      groups.put(compactionServiceId, initParams.getRequestedGroups().stream()
+          .map(AbstractId::canonical).collect(Collectors.toUnmodifiableSet()));
     }
     return groups;
+  }
+
+  /**
+   * Returns the compaction services a table uses for system and user compactions. Services only
+   * used with execution hints are not included. A returned service may not be configured.
+   */
+  public static Set<CompactionServiceId> getCompactionServices(ServerContext ctx, TableId tableId,
+      Set<CompactionServiceId> configuredServices) {
+
+    final CompactionDispatcher dispatcher =
+        ctx.getTableConfiguration(tableId).getCompactionDispatcher();
+    final ServiceEnvironment senv = new ServiceEnvironmentImpl(ctx);
+    final Set<CompactionServiceId> services = new HashSet<>();
+
+    for (CompactionKind kind : CompactionKind.values()) {
+      final var dispatchParameters = new CompactionDispatcher.DispatchParameters() {
+        @Override
+        public CompactionServices getCompactionServices() {
+          return () -> configuredServices;
+        }
+
+        @Override
+        public ServiceEnvironment getServiceEnv() {
+          return senv;
+        }
+
+        @Override
+        public CompactionKind getCompactionKind() {
+          return kind;
+        }
+
+        @Override
+        public Map<String,String> getExecutionHints() {
+          return Map.of();
+        }
+      };
+
+      CompactionDispatch compactionDispatch = dispatcher.dispatch(dispatchParameters);
+      services.add(compactionDispatch.getService());
+    }
+    return services;
   }
 }

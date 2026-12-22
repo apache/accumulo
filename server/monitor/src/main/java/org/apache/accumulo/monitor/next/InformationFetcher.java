@@ -75,6 +75,7 @@ import org.apache.accumulo.core.process.thrift.MetricResponse;
 import org.apache.accumulo.core.process.thrift.ServerProcessService.Client;
 import org.apache.accumulo.core.rpc.ThriftUtil;
 import org.apache.accumulo.core.rpc.clients.ThriftClientTypes;
+import org.apache.accumulo.core.spi.compaction.CompactionServiceId;
 import org.apache.accumulo.core.tabletscan.thrift.ActiveScan;
 import org.apache.accumulo.core.tabletscan.thrift.TabletScanClientService;
 import org.apache.accumulo.core.trace.TraceUtil;
@@ -503,8 +504,9 @@ public class InformationFetcher implements RemovalListener<ServerId,MetricRespon
     @Override
     public void run() {
       try {
-        summary.addConfiguredCompactionGroups(
-            CompactionPluginUtils.getConfiguredCompactionResourceGroups(ctx));
+        var groupsByService = CompactionPluginUtils.getCompactionResourceGroupsByService(ctx);
+        summary.addConfiguredCompactionGroups(groupsByService);
+        addSystemTableCompactionServices(ctx, summary, groupsByService.keySet());
       } catch (ReflectiveOperationException e) {
         throw new IllegalStateException(e);
       }
@@ -554,6 +556,20 @@ public class InformationFetcher implements RemovalListener<ServerId,MetricRespon
       return "Error fetching configured compaction resource groups";
     }
 
+  }
+
+  // Each table is handled separately so one bad dispatcher does not hide the other tables.
+  private static void addSystemTableCompactionServices(ServerContext ctx, SystemInformation summary,
+      Set<CompactionServiceId> configuredServices) {
+    for (SystemTables table : SystemTables.values()) {
+      try {
+        summary.addSystemTableCompactionServices(table,
+            CompactionPluginUtils.getCompactionServices(ctx, table.tableId(), configuredServices));
+      } catch (RuntimeException e) {
+        LOG.warn("Error determining compaction services for table {}", table.tableName(), e);
+        summary.addSystemTableCompactionError(table);
+      }
+    }
   }
 
   class ActiveScansFetcher implements UpdateTask<ServerId> {
