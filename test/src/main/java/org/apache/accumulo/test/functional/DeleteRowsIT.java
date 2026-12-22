@@ -20,15 +20,18 @@ package org.apache.accumulo.test.functional;
 
 import static org.apache.accumulo.test.util.FileMetadataUtil.printAndVerifyFileMetadata;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
+import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeSet;
 import java.util.stream.Collectors;
@@ -40,13 +43,16 @@ import org.apache.accumulo.core.client.AccumuloException;
 import org.apache.accumulo.core.client.BatchWriter;
 import org.apache.accumulo.core.client.Scanner;
 import org.apache.accumulo.core.client.admin.NewTableConfiguration;
+import org.apache.accumulo.core.clientImpl.ClientContext;
 import org.apache.accumulo.core.conf.Property;
 import org.apache.accumulo.core.data.Key;
 import org.apache.accumulo.core.data.Mutation;
 import org.apache.accumulo.core.data.PartialKey;
 import org.apache.accumulo.core.data.TableId;
 import org.apache.accumulo.core.data.Value;
+import org.apache.accumulo.core.gc.GcCandidate;
 import org.apache.accumulo.core.metadata.StoredTabletFile;
+import org.apache.accumulo.core.metadata.schema.Ample;
 import org.apache.accumulo.core.metadata.schema.DataFileValue;
 import org.apache.accumulo.core.security.Authorizations;
 import org.apache.accumulo.test.harness.AccumuloClusterHarness;
@@ -170,6 +176,100 @@ public class DeleteRowsIT extends AccumuloClusterHarness {
           assertTrue(scanner.stream().findAny().isEmpty());
         }
       }
+    }
+  }
+
+  @Test
+  public void testFilesDeleted() throws Exception {
+    try (AccumuloClient c = Accumulo.newClient().from(getClientProps()).build()) {
+      String table = getUniqueNames(1)[0];
+      c.tableOperations().create(table);
+      SortedSet<Text> splits = new TreeSet<>();
+      for (int i = 0; i < 10; i++) {
+        splits.add(new Text(String.format("%03d", i)));
+      }
+
+      c.tableOperations().addSplits(table, splits);
+
+      try (var writer = c.createBatchWriter(table)) {
+        for (int i = 0; i < 10; i++) {
+          Mutation m = new Mutation(String.format("%03d", i));
+          m.put("", "", "" + i);
+          writer.addMutation(m);
+        }
+      }
+
+      c.tableOperations().flush(table, null, null, true);
+
+      var ctx = (ClientContext) c;
+      Map<String,Path> files = new HashMap<>();
+      try (var tablets = ctx.getAmple().readTablets().forTable(ctx.getTableId(table)).build()) {
+        tablets.forEach(tablet -> {
+          if (tablet.getEndRow() != null) {
+            assertEquals(1, tablet.getFiles().size());
+            var endRow = tablet.getEndRow().toString();
+            files.put(endRow, tablet.getFiles().iterator().next().getPath());
+          }
+        });
+
+      }
+
+      // there 10 tablets and each one should have a file
+      assertEquals(10, files.size());
+
+      // do some merges to create tablets with fenced files
+      c.tableOperations().merge(table, new Text("001"), new Text("004"));
+      c.tableOperations().merge(table, new Text("004"), new Text("008"));
+
+      var fs = getCluster().getFileSystem();
+      for (var file : files.values()) {
+        assertTrue(fs.exists(file));
+      }
+
+      // Delete a range that overlaps four tablets. Three tablets completely overlap the delete
+      // range. The other tablet partially overlaps, but it has some fenced files that fall
+      // completely within the delete range. The fenced files completely inside the delete range
+      // should be deleted.
+      c.tableOperations().deleteRows(table, null, new Text("006"));
+
+      // GC should eventually delete the files in the delete range
+      Wait.waitFor(() -> {
+        for (int i = 0; i < 6; i++) {
+          var path = files.get(String.format("%03d", i));
+          if (fs.exists(path)) {
+            return false;
+          }
+        }
+        return true;
+      });
+
+      // Check that directories are also deleted
+      Wait.waitFor(() -> !fs.exists(files.get("001").getParent()));
+
+      // check table data
+      try (var scanner = c.createScanner(table)) {
+        var rows = scanner.stream().map(e -> e.getKey().getRowData().toString())
+            .collect(Collectors.toUnmodifiableSet());
+        assertEquals(Set.of("007", "008", "009"), rows);
+      }
+
+      // files outside delete range should still exist
+      assertTrue(fs.exists(files.get("007")));
+      assertTrue(fs.exists(files.get("008")));
+      assertTrue(fs.exists(files.get("009")));
+
+      // There should not be any gc candidates for this table, want to ensure the delete operation
+      // did not insert gc candidates unnecessarily
+      var tableId = ctx.getTableId(table);
+      getServerContext().getAmple().getGcCandidates(Ample.DataLevel.USER)
+          .forEachRemaining(gcCandidate -> {
+            if (gcCandidate.getType() == GcCandidate.Type.TABLET_FILE) {
+              var path = new Path(gcCandidate.getPath());
+              assertNotEquals(files.get("007"), path);
+              assertNotEquals(files.get("008"), path);
+              assertNotEquals(files.get("009"), path);
+            }
+          });
     }
   }
 
