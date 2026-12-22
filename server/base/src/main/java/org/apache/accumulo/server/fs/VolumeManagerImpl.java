@@ -109,7 +109,8 @@ public class VolumeManagerImpl implements VolumeManager {
     this.volumesByName = new TreeMap<>(Comparator.reverseOrder());
     volumes.forEach((uri, volume) -> {
       // use path to normalize keys in the same way as they are normalized for lookup
-      volumesByName.put(new Path(uri).toString(), volume);
+      var key = uri.isEmpty() ? uri : new Path(uri).toString();
+      volumesByName.put(key, volume);
     });
 
     this.bulkDeleteVolumes = new HashSet<>();
