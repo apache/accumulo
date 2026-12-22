@@ -220,6 +220,7 @@ public class ScanServer extends AbstractServer
                 Constants.ZRESOURCEGROUPS, RootTable.ZROOT_TABLET)),
         args);
     context = super.getContext();
+    context.getWalProviderRegistry();
     LOG.info("Version " + Constants.VERSION);
     LOG.info("Instance " + getContext().getInstanceID());
     this.sessionManager = new SessionManager(context);
@@ -391,7 +392,8 @@ public class ScanServer extends AbstractServer
     blockCacheMetrics = new BlockCacheMetrics(resourceManager.getIndexCache(),
         resourceManager.getDataCache(), resourceManager.getSummaryCache());
 
-    metricsInfo.addMetricsProducers(this, scanMetrics, scanServerMetrics, blockCacheMetrics);
+    metricsInfo.addMetricsProducers(this, scanMetrics, scanServerMetrics, blockCacheMetrics,
+        getContext().getWalProviderRegistry());
 
     ServiceLock lock = announceExistence();
     this.getContext().setServiceLock(lock);

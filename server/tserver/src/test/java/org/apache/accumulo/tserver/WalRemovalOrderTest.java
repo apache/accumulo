@@ -24,8 +24,10 @@ import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 
 import org.apache.accumulo.core.tabletserver.log.LogEntry;
+import org.apache.accumulo.server.log.DfsWalProvider;
 import org.apache.accumulo.tserver.log.DfsLogger;
 import org.junit.jupiter.api.Test;
 
@@ -34,8 +36,10 @@ import com.google.common.collect.Sets;
 public class WalRemovalOrderTest {
 
   private DfsLogger mockLogger(String filename) {
-    var mockLogEntry = LogEntry
-        .fromPath("file:/accumulo/wal/" + filename + "+1234/11111111-1111-1111-1111-111111111111");
+    var mockLogEntry = LogEntry.fromReference(DfsWalProvider.PROVIDER_ID,
+        "file:/accumulo/wal/" + filename + "+1234/11111111-1111-1111-1111-111111111111",
+        UUID.fromString("11111111-1111-1111-1111-111111111111"));
+
     return DfsLogger.fromLogEntry(mockLogEntry);
   }
 

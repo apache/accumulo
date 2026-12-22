@@ -19,8 +19,10 @@
 package org.apache.accumulo.tserver.log;
 
 import static org.apache.accumulo.server.log.SortedLogState.getFinishedMarkerPath;
+import static org.easymock.EasyMock.anyString;
 import static org.easymock.EasyMock.createMock;
 import static org.easymock.EasyMock.expect;
+import static org.easymock.EasyMock.getCurrentArgument;
 import static org.easymock.EasyMock.replay;
 import static org.easymock.EasyMock.verify;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -36,9 +38,12 @@ import java.util.concurrent.ScheduledThreadPoolExecutor;
 
 import org.apache.accumulo.core.conf.DefaultConfiguration;
 import org.apache.accumulo.core.spi.crypto.GenericCryptoServiceFactory;
+import org.apache.accumulo.core.spi.wal.WalProvider;
 import org.apache.accumulo.server.ServerContext;
 import org.apache.accumulo.server.fs.VolumeManager;
 import org.apache.accumulo.server.fs.VolumeManagerImpl;
+import org.apache.accumulo.server.log.DfsWalProvider;
+import org.apache.accumulo.server.log.WalProviderRegistry;
 import org.apache.accumulo.tserver.TabletServer;
 import org.apache.accumulo.tserver.WithTestNames;
 import org.apache.hadoop.fs.Path;
@@ -91,6 +96,15 @@ public class TestUpgradePathForWALogs extends WithTestNames {
     expect(context.getCryptoFactory()).andReturn(new GenericCryptoServiceFactory()).anyTimes();
     expect(context.getVolumeManager()).andReturn(fs).anyTimes();
     expect(context.getScheduledExecutor()).andReturn(EXECUTOR).anyTimes();
+    WalProviderRegistry registry = createMock(WalProviderRegistry.class);
+    WalProvider provider = createMock(WalProvider.class);
+    expect(context.getWalProviderRegistry()).andReturn(registry).anyTimes();
+    expect(registry.get(DfsWalProvider.PROVIDER_ID)).andReturn(provider).anyTimes();
+    expect(provider.open(anyString())).andAnswer(() -> {
+      String reference = getCurrentArgument(0);
+      return fs.open(new Path(reference));
+    }).anyTimes();
+    replay(registry, provider);
     replay(server, context);
   }
 
@@ -117,7 +131,8 @@ public class TestUpgradePathForWALogs extends WithTestNames {
 
     assertThrows(IllegalArgumentException.class,
         () -> logProcessor.sort(context.getVolumeManager(), "/" + WALOG_FROM_15,
-            new Path(testPath.toUri() + WALOG_FROM_15), testPath.toUri() + "manyMaps"));
+            new Path(testPath.toUri() + WALOG_FROM_15).toString(), testPath.toUri() + "manyMaps",
+            DfsWalProvider.PROVIDER_ID));
   }
 
   @Test
@@ -133,7 +148,7 @@ public class TestUpgradePathForWALogs extends WithTestNames {
     LogSorter.LogProcessor logProcessor = logSorter.new LogProcessor();
 
     logProcessor.sort(context.getVolumeManager(), "/" + walogToTest,
-        new Path(testPath.toUri() + walogToTest), destPath);
+        new Path(testPath.toUri() + walogToTest).toString(), destPath, DfsWalProvider.PROVIDER_ID);
 
     assertTrue(context.getVolumeManager().exists(getFinishedMarkerPath(destPath)));
   }
@@ -150,7 +165,7 @@ public class TestUpgradePathForWALogs extends WithTestNames {
     LogSorter logSorter = new LogSorter(server);
     LogSorter.LogProcessor logProcessor = logSorter.new LogProcessor();
     logProcessor.sort(context.getVolumeManager(), "/" + walogToTest,
-        new Path(testPath.toUri() + walogToTest), destPath);
+        new Path(testPath.toUri() + walogToTest).toString(), destPath, DfsWalProvider.PROVIDER_ID);
 
     assertTrue(context.getVolumeManager().exists(getFinishedMarkerPath(destPath)));
   }

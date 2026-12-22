@@ -85,6 +85,7 @@ public class SimpleGarbageCollector extends AbstractServer {
             Set.of(Constants.ZUSERS, Constants.ZNAMESPACES, Constants.ZMANAGER_LOCK,
                 Constants.ZTSERVERS, Constants.ZTABLES, RootTable.ZROOT_TABLET)),
         args);
+    getContext().getWalProviderRegistry();
 
     final AccumuloConfiguration conf = getConfiguration();
 

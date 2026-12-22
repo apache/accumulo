@@ -27,6 +27,7 @@ import java.util.UUID;
 
 import org.apache.accumulo.core.tabletserver.log.LogEntry;
 import org.apache.accumulo.server.fs.VolumeManager.FileType;
+import org.apache.accumulo.server.log.DfsWalProvider;
 import org.apache.hadoop.fs.Path;
 import org.junit.jupiter.api.Test;
 
@@ -177,23 +178,20 @@ public class VolumeUtilTest {
     replacements.put(new Path("hdfs://nn1:9000/accumulo"), new Path("viewfs:/a/accumulo"));
     replacements.put(new Path("hdfs://nn2/accumulo"), new Path("viewfs:/b/accumulo"));
 
-    String walUUID = UUID.randomUUID().toString();
-    String fileName = "hdfs://nn1/accumulo/wal/localhost+9997/" + walUUID;
-    LogEntry le = LogEntry.fromPath(fileName);
+    UUID walUUID = UUID.randomUUID();
+    String fileName = "hdfs://nn1/accumulo/wal/localhost+9997/" + walUUID.toString();
+    LogEntry le = LogEntry.fromReference(DfsWalProvider.PROVIDER_ID, fileName, walUUID);
     LogEntry fixedVolume = VolumeUtil.switchVolume(le, replacements);
-    assertEquals("viewfs:/a/accumulo/wal/localhost+9997/" + walUUID,
-        fixedVolume.getPath().toString());
+    assertEquals("viewfs:/a/accumulo/wal/localhost+9997/" + walUUID, fixedVolume.getReference());
 
     fileName = "hdfs://nn1:9000/accumulo/wal/localhost+9997/" + walUUID;
-    le = LogEntry.fromPath(fileName);
+    le = LogEntry.fromReference(DfsWalProvider.PROVIDER_ID, fileName, walUUID);
     fixedVolume = VolumeUtil.switchVolume(le, replacements);
-    assertEquals("viewfs:/a/accumulo/wal/localhost+9997/" + walUUID,
-        fixedVolume.getPath().toString());
+    assertEquals("viewfs:/a/accumulo/wal/localhost+9997/" + walUUID, fixedVolume.getReference());
 
     fileName = "hdfs://nn2/accumulo/wal/localhost+9997/" + walUUID;
-    le = LogEntry.fromPath(fileName);
+    le = LogEntry.fromReference(DfsWalProvider.PROVIDER_ID, fileName, walUUID);
     fixedVolume = VolumeUtil.switchVolume(le, replacements);
-    assertEquals("viewfs:/b/accumulo/wal/localhost+9997/" + walUUID,
-        fixedVolume.getPath().toString());
+    assertEquals("viewfs:/b/accumulo/wal/localhost+9997/" + walUUID, fixedVolume.getReference());
   }
 }

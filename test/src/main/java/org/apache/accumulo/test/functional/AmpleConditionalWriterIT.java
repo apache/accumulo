@@ -117,7 +117,6 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
 import com.google.common.collect.Sets;
-import com.google.common.net.HostAndPort;
 
 public class AmpleConditionalWriterIT extends SharedMiniClusterBase {
 
@@ -472,9 +471,8 @@ public class AmpleConditionalWriterIT extends SharedMiniClusterBase {
     var context = getCluster().getServerContext();
 
     // Test adding a WAL to a tablet and verifying its presence
-    final LogEntry originalLogEntry =
-        LogEntry.forServer(getCluster().getConfig().getAccumuloDir().toPath().toUri().toString(),
-            HostAndPort.fromParts("tserver", 8080));
+    final LogEntry originalLogEntry = FunctionalTestUtils
+        .newDfsWalEntry(getCluster().getConfig().getAccumuloDir().toPath().toUri().toString());
     // create a tablet metadata with no write ahead logs
     var tmEmptySet = TabletMetadata.builder(e1).build(LOGS);
     // tablet should not have any logs to start with so requireSame with the empty logs should pass
@@ -490,9 +488,8 @@ public class AmpleConditionalWriterIT extends SharedMiniClusterBase {
         "The original LogEntry should be present.");
 
     // Test adding another WAL and verifying the update
-    LogEntry newLogEntry =
-        LogEntry.forServer(getCluster().getConfig().getAccumuloDir().toPath().toUri().toString(),
-            HostAndPort.fromParts("tserver", 8080));
+    LogEntry newLogEntry = FunctionalTestUtils
+        .newDfsWalEntry(getCluster().getConfig().getAccumuloDir().toPath().toUri().toString());
     try (var ctmi = context.getAmple().conditionallyMutateTablets()) {
       ctmi.mutateTablet(e1).requireAbsentOperation().putWal(newLogEntry).submit(tm -> false);
       assertEquals(Status.ACCEPTED, ctmi.process().get(e1).getStatus());
@@ -503,9 +500,8 @@ public class AmpleConditionalWriterIT extends SharedMiniClusterBase {
     HashSet<LogEntry> actualLogs = new HashSet<>(context.getAmple().readTablet(e1).getLogs());
     assertEquals(expectedLogs, actualLogs, "Both original and new LogEntry should be present.");
 
-    LogEntry otherLogEntry =
-        LogEntry.forServer(getCluster().getConfig().getAccumuloDir().toPath().toUri().toString(),
-            HostAndPort.fromParts("tserver", 8080));
+    LogEntry otherLogEntry = FunctionalTestUtils
+        .newDfsWalEntry(getCluster().getConfig().getAccumuloDir().toPath().toUri().toString());
     // create a powerset to ensure all possible subsets fail when using requireSame except the
     // expected current state
     Set<LogEntry> allLogs = Set.of(originalLogEntry, newLogEntry, otherLogEntry);
@@ -1234,9 +1230,8 @@ public class AmpleConditionalWriterIT extends SharedMiniClusterBase {
           "Initially, all tablets should be present");
 
       String server = "server1+8555";
-      LogEntry wal =
-          LogEntry.forServer(getCluster().getConfig().getAccumuloDir().toPath().toUri().toString(),
-              HostAndPort.fromParts("server1", 8555));
+      LogEntry wal = FunctionalTestUtils
+          .newDfsWalEntry(getCluster().getConfig().getAccumuloDir().toPath().toUri().toString());
 
       // add wal compact and flush ID to these tablets
       final Set<KeyExtent> tabletsWithWalCompactFlush = Set.of(e1, e2, e3);
@@ -1338,9 +1333,8 @@ public class AmpleConditionalWriterIT extends SharedMiniClusterBase {
           "Initially, all tablets should be present");
 
       // add a wal to e2
-      var wal =
-          LogEntry.forServer(getCluster().getConfig().getAccumuloDir().toPath().toUri().toString(),
-              HostAndPort.fromParts("tserver", 8080));
+      var wal = FunctionalTestUtils
+          .newDfsWalEntry(getCluster().getConfig().getAccumuloDir().toPath().toUri().toString());
       try (var ctmi = context.getAmple().conditionallyMutateTablets()) {
         ctmi.mutateTablet(e2).requireAbsentOperation().putWal(wal).submit(tabletMetadata -> false);
         assertEquals(Status.ACCEPTED, ctmi.process().get(e2).getStatus());
@@ -1350,9 +1344,8 @@ public class AmpleConditionalWriterIT extends SharedMiniClusterBase {
       testFilterApplied(context, filter, Set.of(e2), "Only tablets with wals should be returned");
 
       // add wal to tablet e4
-      wal =
-          LogEntry.forServer(getCluster().getConfig().getAccumuloDir().toPath().toUri().toString(),
-              HostAndPort.fromParts("tserver", 8080));
+      wal = FunctionalTestUtils
+          .newDfsWalEntry(getCluster().getConfig().getAccumuloDir().toPath().toUri().toString());
       try (var ctmi = context.getAmple().conditionallyMutateTablets()) {
         ctmi.mutateTablet(e4).requireAbsentOperation().putWal(wal).submit(tabletMetadata -> false);
         assertEquals(Status.ACCEPTED, ctmi.process().get(e4).getStatus());
