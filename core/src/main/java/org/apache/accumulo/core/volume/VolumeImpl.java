@@ -54,7 +54,7 @@ public final class VolumeImpl implements Volume {
   }
 
   // remove any trailing whitespace or slashes
-  private static String stripTrailingSlashes(String path) {
+  public static String stripTrailingSlashes(String path) {
     return path.strip().replaceAll("/*$", "");
   }
 
