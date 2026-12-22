@@ -31,6 +31,7 @@ public class Constants {
   public static final String TABLE_DIR = "tables";
   public static final String RECOVERY_DIR = "recovery";
   public static final String WAL_DIR = "wal";
+  public static final String SUB_VOLS_DIR = "/svols";
 
   // Zookeeper locations
   public static final String ZROOT = "/accumulo";

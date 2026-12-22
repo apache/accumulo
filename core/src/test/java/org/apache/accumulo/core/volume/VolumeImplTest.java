@@ -49,6 +49,7 @@ public class VolumeImplTest {
 
     expect(fs.getConf()).andReturn(hadoopConf).anyTimes();
     expect(fs.getUri()).andReturn(URI.create("hdfs://localhost:8020")).anyTimes();
+    expect(fs.makeQualified(new Path(basePath))).andReturn(new Path("hdfs://myhost:8020/accumulo"));
     expect(other.getUri()).andReturn(URI.create("hdfs://otherhost:8020")).anyTimes();
 
     replay(fs, other);
@@ -69,6 +70,7 @@ public class VolumeImplTest {
 
     expect(fs.getConf()).andReturn(hadoopConf).anyTimes();
     expect(fs.getUri()).andReturn(URI.create("hdfs://myhost:8020/")).anyTimes();
+    expect(fs.makeQualified(new Path(basePath))).andReturn(new Path("hdfs://myhost:8020/accumulo"));
     expect(other.getUri()).andReturn(URI.create("hdfs://myhost:8020")).anyTimes();
 
     replay(fs, other);
@@ -81,9 +83,8 @@ public class VolumeImplTest {
   }
 
   @Test
-  public void testBasePathInequivalence() {
-    FileSystem fs = createMock(FileSystem.class);
-
+  public void testBasePathInequivalence() throws Exception {
+    FileSystem fs = new Path("file:///").getFileSystem(new Configuration(false));
     VolumeImpl volume = new VolumeImpl(fs, "/accumulo");
 
     assertFalse(volume.isAncestorPathOf(new Path("/something/accumulo")));
@@ -92,8 +93,8 @@ public class VolumeImplTest {
   }
 
   @Test
-  public void testBasePathEquivalence() {
-    FileSystem fs = createMock(FileSystem.class);
+  public void testBasePathEquivalence() throws Exception {
+    FileSystem fs = new Path("file:///").getFileSystem(new Configuration(false));
 
     final String basePath = "/accumulo";
     VolumeImpl volume = new VolumeImpl(fs, basePath);

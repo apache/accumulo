@@ -37,6 +37,7 @@ public final class VolumeImpl implements Volume {
 
   private static final Logger log = LoggerFactory.getLogger(VolumeImpl.class);
 
+  private final Path path;
   private final FileSystem fs;
   private final String basePath;
   private final Configuration hadoopConf;
@@ -45,17 +46,24 @@ public final class VolumeImpl implements Volume {
     this.fs = requireNonNull(path).getFileSystem(requireNonNull(hadoopConf));
     this.basePath = stripTrailingSlashes(path.toUri().getPath());
     this.hadoopConf = hadoopConf;
+    this.path = path;
   }
 
   public VolumeImpl(FileSystem fs, String basePath) {
     this.fs = requireNonNull(fs);
     this.basePath = stripTrailingSlashes(requireNonNull(basePath));
     this.hadoopConf = fs.getConf();
+    this.path = fs.makeQualified(new Path(basePath));
   }
 
   // remove any trailing whitespace or slashes
   private static String stripTrailingSlashes(String path) {
     return path.strip().replaceAll("/*$", "");
+  }
+
+  @Override
+  public Path getPath() {
+    return path;
   }
 
   @Override
@@ -115,7 +123,7 @@ public final class VolumeImpl implements Volume {
 
   @Override
   public String toString() {
-    return fs.makeQualified(new Path(basePath)).toString();
+    return path.toString();
   }
 
   @Override

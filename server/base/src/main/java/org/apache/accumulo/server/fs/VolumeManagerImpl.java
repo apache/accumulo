@@ -55,6 +55,7 @@ import org.apache.accumulo.core.conf.Property;
 import org.apache.accumulo.core.fate.FateId;
 import org.apache.accumulo.core.file.FileOperations;
 import org.apache.accumulo.core.spi.fs.VolumeChooser;
+import org.apache.accumulo.core.spi.fs.VolumeChooserEnvironment;
 import org.apache.accumulo.core.util.Pair;
 import org.apache.accumulo.core.util.cache.Caches;
 import org.apache.accumulo.core.util.cache.Caches.CacheName;
@@ -399,12 +400,15 @@ public class VolumeManagerImpl implements VolumeManager {
     var strPath = path.toString();
     // find the longest matching volume prefix
     var entrySet = volumesByName.tailMap(strPath).entrySet();
-    var entry = entrySet.isEmpty() ? null : entrySet.iterator().next();
-    if (entry != null && strPath.startsWith(entry.getKey())) {
-      var vol = entry.getValue();
-      // Do a comprehensive check to ensure this prefix optimization is working correctly.
-      Preconditions.checkState(vol.containsPath(path), "%s not contained by %s", path, vol);
-      return vol;
+
+    for (Entry<String,Volume> entry : entrySet) {
+      Preconditions.checkState(!entry.getKey().endsWith("/"),
+          "unexpected normalization for volume : %s", entry.getKey());
+      if (strPath.equals(entry.getKey()) || strPath.startsWith(entry.getKey() + "/")) {
+        var vol = entry.getValue();
+        Preconditions.checkState(vol.containsPath(path), "%s not contained by %s", path, vol);
+        return vol;
+      }
     }
 
     log.debug("Could not determine volume for Path: {}", path);
@@ -647,16 +651,30 @@ public class VolumeManagerImpl implements VolumeManager {
   }
 
   @Override
-  public String choose(org.apache.accumulo.core.spi.fs.VolumeChooserEnvironment env,
+  public VolumeChoice choose(org.apache.accumulo.core.spi.fs.VolumeChooserEnvironment env,
       Set<String> options) {
-    final String choice;
-    choice = chooser.choose(env, options);
-    if (!options.contains(choice)) {
+    final String choice = chooser.choose(env, options);
+
+    var path = new Path(choice);
+    Volume volume;
+    if (options.contains(choice)) {
+      return new VolumeChoice(choice, "");
+    } else if ((volume = findVolume(path)) != null) {
+      var strPath = volume.getPath().toString();
+      Preconditions.checkState(!strPath.endsWith("/"), "Volume path ends with slash : %s", strPath);
+      var subVolume = path.toString().substring(strPath.length());
+      Preconditions.checkState(subVolume.startsWith("/"), "Subvolume does not start with / : %s",
+          subVolume);
+      Preconditions.checkState(env.getChooserScope() == VolumeChooserEnvironment.Scope.TABLE,
+          "Subvolumes are only supported for scope %s not scope %s",
+          VolumeChooserEnvironment.Scope.TABLE, env.getChooserScope());
+
+      return new VolumeChoice(strPath, subVolume);
+    } else {
       String msg = "The configured volume chooser, '" + chooser.getClass()
           + "', or one of its delegates returned a volume not in the set of options provided";
       throw new IllegalStateException(msg);
     }
-    return choice;
   }
 
   @Override

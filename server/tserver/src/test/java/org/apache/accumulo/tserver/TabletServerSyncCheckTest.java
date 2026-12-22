@@ -178,7 +178,7 @@ public class TabletServerSyncCheckTest {
     }
 
     @Override
-    public String choose(VolumeChooserEnvironment env, Set<String> options) {
+    public VolumeChoice choose(VolumeChooserEnvironment env, Set<String> options) {
       return null;
     }
 

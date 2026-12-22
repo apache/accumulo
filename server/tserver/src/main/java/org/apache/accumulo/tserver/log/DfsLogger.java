@@ -317,7 +317,8 @@ public final class DfsLogger implements Comparable<DfsLogger> {
 
     var chooserEnv =
         new VolumeChooserEnvironmentImpl(VolumeChooserEnvironment.Scope.LOGGER, context);
-    String logVolume = context.getVolumeManager().choose(chooserEnv, context.getBaseUris());
+    String logVolume =
+        context.getVolumeManager().choose(chooserEnv, context.getBaseUris()).toString();
 
     LogEntry log = LogEntry.forServer(logVolume, address);
     DfsLogger dfsLogger = new DfsLogger(log);

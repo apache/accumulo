@@ -56,9 +56,10 @@ public class TabletNameGeneratorTest {
     EasyMock.expect(tableConf.get(Property.TABLE_FILE_TYPE)).andReturn("rf").anyTimes();
 
     VolumeManager vm = EasyMock.createMock(VolumeManager.class);
-    EasyMock.expect(
-        vm.choose(EasyMock.isA(VolumeChooserEnvironmentImpl.class), EasyMock.eq(Set.of(baseUri))))
-        .andReturn(baseUri).anyTimes();
+    EasyMock
+        .expect(vm.choose(EasyMock.isA(VolumeChooserEnvironmentImpl.class),
+            EasyMock.eq(Set.of(baseUri))))
+        .andReturn(new VolumeManager.VolumeChoice(baseUri, "")).anyTimes();
 
     UniqueNameAllocator allocator = EasyMock.createMock(UniqueNameAllocator.class);
     EasyMock.expect(allocator.getNextName()).andReturn("NextFileName").anyTimes();

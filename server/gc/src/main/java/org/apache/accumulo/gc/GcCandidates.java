@@ -36,6 +36,7 @@ import java.util.SortedMap;
 import java.util.TreeMap;
 import java.util.function.Consumer;
 
+import org.apache.accumulo.core.Constants;
 import org.apache.accumulo.core.gc.GcCandidate;
 import org.apache.accumulo.core.gc.Reference;
 import org.slf4j.Logger;
@@ -247,7 +248,7 @@ public class GcCandidates extends AbstractCollection<GcCandidate> {
             tabletDirCandidates.remove("/" + lastThree.maybeATableId + "/" + lastThree.dir));
       } else if (isBulkDir || isBulkExtDir) {
         nonNullConsumer.accept(bulkDirCandidates.remove(lastThree.dir));
-      } else {
+      } else if (!reference.getMetadataPath().contains(Constants.SUB_VOLS_DIR)) {
         throw new IllegalArgumentException(
             "Unknown directory type in path: " + reference.getMetadataPath());
       }
