@@ -465,10 +465,9 @@ public class ClientContext implements AccumuloClient {
     if (timeout != null) {
       batchWriterConfig.setTimeout(timeout, MILLISECONDS);
     }
-    Integer maxThreads = ClientProperty.BATCH_WRITER_THREADS_MAX.getInteger(props);
-    if (maxThreads != null) {
-      batchWriterConfig.setMaxWriteThreads(maxThreads);
-    }
+    int maxThreads = ClientProperty.BATCH_WRITER_THREADS_MAX.getThreads(props);
+    batchWriterConfig.setMaxWriteThreads(maxThreads);
+
     String durability = ClientProperty.BATCH_WRITER_DURABILITY.getValue(props);
     if (!durability.isEmpty()) {
       batchWriterConfig.setDurability(Durability.valueOf(durability.toUpperCase()));
@@ -527,10 +526,14 @@ public class ClientContext implements AccumuloClient {
     if (!durability.isEmpty()) {
       conditionalWriterConfig.setDurability(Durability.valueOf(durability.toUpperCase()));
     }
-    Integer maxThreads = ClientProperty.CONDITIONAL_WRITER_THREADS_MAX.getInteger(props);
-    if (maxThreads != null) {
-      conditionalWriterConfig.setMaxWriteThreads(maxThreads);
+    int maxThreads = ClientProperty.CONDITIONAL_WRITER_THREADS_MAX.getThreads(props);
+    conditionalWriterConfig.setMaxWriteThreads(maxThreads);
+
+    Long maxMem = ClientProperty.CONDITIONAL_WRITER_MAX_MEMORY.getMemory(props);
+    if (maxMem != null) {
+      conditionalWriterConfig.setMaxMemory(maxMem);
     }
+
     return conditionalWriterConfig;
   }
 
@@ -805,9 +808,8 @@ public class ClientContext implements AccumuloClient {
   public BatchScanner createBatchScanner(String tableName, Authorizations authorizations)
       throws TableNotFoundException {
     ensureOpen();
-    Integer numQueryThreads =
-        ClientProperty.BATCH_SCANNER_NUM_QUERY_THREADS.getInteger(getClientProperties());
-    requireNonNull(numQueryThreads);
+    int numQueryThreads =
+        ClientProperty.BATCH_SCANNER_NUM_QUERY_THREADS.getThreads(getClientProperties());
     return createBatchScanner(tableName, authorizations, numQueryThreads);
   }
 

@@ -57,7 +57,7 @@ public class BatchWriterConfig implements Writable {
   private Long timeout = null;
 
   private static final Integer DEFAULT_MAX_WRITE_THREADS =
-      Integer.parseInt(BATCH_WRITER_THREADS_MAX.getDefaultValue());
+      ConfigurationTypeHelper.getNumThreads(BATCH_WRITER_THREADS_MAX.getDefaultValue());
   private Integer maxWriteThreads = null;
 
   private Durability durability = Durability.DEFAULT;

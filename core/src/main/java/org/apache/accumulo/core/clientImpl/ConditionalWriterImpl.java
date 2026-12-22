@@ -29,6 +29,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -42,6 +43,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 import org.apache.accumulo.access.InvalidAccessExpressionException;
 import org.apache.accumulo.core.client.AccumuloException;
@@ -57,6 +59,7 @@ import org.apache.accumulo.core.clientImpl.thrift.ThriftSecurityException;
 import org.apache.accumulo.core.data.ByteSequence;
 import org.apache.accumulo.core.data.Condition;
 import org.apache.accumulo.core.data.ConditionalMutation;
+import org.apache.accumulo.core.data.Mutation;
 import org.apache.accumulo.core.data.TableId;
 import org.apache.accumulo.core.dataImpl.KeyExtent;
 import org.apache.accumulo.core.dataImpl.thrift.TCMResult;
@@ -75,6 +78,7 @@ import org.apache.accumulo.core.tabletingest.thrift.TabletIngestClientService;
 import org.apache.accumulo.core.tabletserver.thrift.NoSuchScanIDException;
 import org.apache.accumulo.core.trace.TraceUtil;
 import org.apache.accumulo.core.util.ByteBufferUtil;
+import org.apache.accumulo.core.util.Timer;
 import org.apache.accumulo.core.util.threads.ThreadPools;
 import org.apache.accumulo.core.util.threads.Threads;
 import org.apache.commons.collections4.map.LRUMap;
@@ -107,6 +111,7 @@ public class ConditionalWriterImpl implements ConditionalWriter {
   private final Durability durability;
   private final String classLoaderContext;
   private final ConditionalWriterConfig config;
+  private final MemoryLimiter memoryLimiter;
 
   private static class ServerQueue {
     final BlockingQueue<TabletServerMutations<QCMutation>> queue = new LinkedBlockingQueue<>();
@@ -165,14 +170,14 @@ public class ConditionalWriterImpl implements ConditionalWriter {
   }
 
   private static class QCMutation extends ConditionalMutation implements Delayed {
-    private final BlockingQueue<Result> resultQueue;
+    private final Consumer<Result> resultConsumer;
     private long resetTime;
     private long delay = 50;
     private final long entryTime;
 
-    QCMutation(ConditionalMutation cm, BlockingQueue<Result> resultQueue, long entryTime) {
+    QCMutation(ConditionalMutation cm, Consumer<Result> resultConsumer, long entryTime) {
       super(cm);
-      this.resultQueue = resultQueue;
+      this.resultConsumer = resultConsumer;
       this.entryTime = entryTime;
     }
 
@@ -206,7 +211,7 @@ public class ConditionalWriterImpl implements ConditionalWriter {
     }
 
     void queueResult(Result result) {
-      resultQueue.add(result);
+      resultConsumer.accept(result);
     }
   }
 
@@ -388,6 +393,7 @@ public class ConditionalWriterImpl implements ConditionalWriter {
     this.timeout = config.getTimeout(MILLISECONDS);
     this.durability = config.getDurability();
     this.classLoaderContext = config.getClassLoaderContext();
+    this.memoryLimiter = new MemoryLimiter(config.getMaxMemory());
 
     Runnable failureHandler = () -> {
       List<QCMutation> mutations = new ArrayList<>(failedMutations.size());
@@ -407,12 +413,18 @@ public class ConditionalWriterImpl implements ConditionalWriter {
         "Background task that re-queues failed mutations has exited.");
 
     BlockingQueue<Result> resultQueue = new LinkedBlockingQueue<>();
+    Consumer<Result> resultConsumer = result -> {
+      memoryLimiter.returnMemory(result.getMutation().numBytes());
+      resultQueue.add(result);
+    };
 
     List<QCMutation> mutationList = new ArrayList<>();
 
     int count = 0;
 
     long entryTime = System.currentTimeMillis();
+
+    long memory = 0;
 
     mloop: while (mutations.hasNext()) {
       ConditionalMutation mut = mutations.next();
@@ -431,10 +443,17 @@ public class ConditionalWriterImpl implements ConditionalWriter {
       }
 
       // copy the mutations so that even if caller changes it, it will not matter
-      mutationList.add(new QCMutation(mut, resultQueue, entryTime));
+      mutationList.add(new QCMutation(mut, resultConsumer, entryTime));
+      memory += mut.numBytes();
     }
 
-    queue(mutationList);
+    if (!mutationList.isEmpty()) {
+      if (log.isTraceEnabled()) {
+        log.trace("Reserving memory tableId:{} bytes:{} mutations:{} bytesReserved:{}.", tableId,
+            memory, mutationList.size(), memoryLimiter.memoryUsed());
+      }
+      memoryLimiter.useMemory(memory, () -> queue(mutationList));
+    }
 
     return new RQIterator(resultQueue, count);
   }
@@ -586,6 +605,11 @@ public class ConditionalWriterImpl implements ConditionalWriter {
       // getClient() call must come after converMutations in case it throws a TException
       client = getClient(location);
 
+      Timer timer = null;
+      if (log.isTraceEnabled()) {
+        timer = Timer.startNew();
+      }
+
       List<TCMResult> tresults = null;
       while (tresults == null) {
         try {
@@ -596,6 +620,22 @@ public class ConditionalWriterImpl implements ConditionalWriter {
           sessionId = null;
           invalidateSessionID(location);
         }
+      }
+
+      if (timer != null) {
+        var extents = mutations.getMutations().keySet().size();
+        var numMutations = mutations.getMutations().values().stream().mapToLong(List::size).sum();
+        // sum of all the mutations sizes
+        var dataSize = mutations.getMutations().values().stream()
+            .mapToLong(ml -> ml.stream().mapToLong(Mutation::numBytes).sum()).sum();
+
+        var resultCounts = new EnumMap<TCMStatus,Integer>(TCMStatus.class);
+        tresults.forEach(tcmResult -> resultCounts.merge(tcmResult.getStatus(), 1, Integer::sum));
+
+        log.trace(
+            "Sent mutations tableId:{} tserver:{} tablets:{} mutations:{} dataSize:{} time:{}μs results:{}",
+            tableId, location, extents, numMutations, dataSize,
+            timer.elapsed(TimeUnit.MICROSECONDS), resultCounts);
       }
 
       HashSet<KeyExtent> extentsToInvalidate = new HashSet<>();

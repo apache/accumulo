@@ -121,8 +121,8 @@ public class DeadCompactionDetector {
         Sets.intersection(compactions.get(extent), tm.getExternalCompactions().keySet())
             .forEach(ecid -> {
               var compMeta = tm.getExternalCompactions().get(ecid);
-              if (unresponsiveCompactors
-                  .contains(HostAndPort.fromString(compMeta.getCompactorId()))) {
+              if (unresponsiveCompactors.contains(HostAndPort.fromString(compMeta.getCompactorId()))
+                  && DataLevel.of(tm.getTableId()) != DataLevel.ROOT) {
                 // When a compactor is unresponsive add an orphaned compaction entry because this
                 // will delay inserting the GC candidate until the compactor is responsive. This
                 // avoids the GC attempting to delete a file a compactor is working and the deletion

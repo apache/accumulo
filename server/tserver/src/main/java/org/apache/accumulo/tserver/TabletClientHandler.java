@@ -202,7 +202,6 @@ public class TabletClientHandler implements TabletServerClientService.Iface,
       tableId = keyExtent.tableId();
       if (sameTable || security.canWrite(us.getCredentials(), tableId,
           server.getContext().getNamespaceId(tableId))) {
-        logDurabilityWarning(keyExtent, us.durability);
         long t2 = System.currentTimeMillis();
         us.authTimes.addStat(t2 - t1);
         us.currentTablet = server.getOnlineTablet(keyExtent);
@@ -1401,8 +1400,8 @@ public class TabletClientHandler implements TabletServerClientService.Iface,
 
   private void logDurabilityWarning(KeyExtent tablet, Durability durability) {
     if (tablet.isMeta() && durability != Durability.SYNC) {
-      log.warn("Property {} is not set to 'sync' for table {}", Property.TABLE_DURABILITY.getKey(),
-          tablet.tableId());
+      log.warn("Property {} is not set to 'sync', its set to {}, for table {}",
+          Property.TABLE_DURABILITY.getKey(), durability, tablet.tableId());
     }
   }
 }
