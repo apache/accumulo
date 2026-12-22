@@ -24,6 +24,7 @@ import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
@@ -47,7 +48,6 @@ import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.MediaType;
 
 import org.apache.accumulo.core.Constants;
-import org.apache.accumulo.core.client.admin.TabletInformation;
 import org.apache.accumulo.core.client.admin.servers.ServerId;
 import org.apache.accumulo.core.data.TableId;
 import org.apache.accumulo.core.process.thrift.MetricResponse;
@@ -63,6 +63,7 @@ import org.apache.accumulo.monitor.next.SystemInformation.InstanceOverview;
 import org.apache.accumulo.monitor.next.SystemInformation.RecoveryInformation;
 import org.apache.accumulo.monitor.next.SystemInformation.Scan;
 import org.apache.accumulo.monitor.next.SystemInformation.TableSummary;
+import org.apache.accumulo.monitor.next.SystemInformation.TabletServerSummary;
 import org.apache.accumulo.monitor.next.SystemInformation.TimeOrderedRunningCompactionSet;
 import org.apache.accumulo.monitor.next.deployment.DeploymentOverview;
 import org.apache.accumulo.monitor.next.views.Status;
@@ -265,16 +266,17 @@ public class Endpoints {
   }
 
   @GET
-  @Path("tables/{" + TABLEID_PARAM_KEY + "}/tablets")
+  @Path("tables/{" + TABLEID_PARAM_KEY + "}/tservers")
   @Produces(MediaType.APPLICATION_JSON)
-  @Description("Returns tablet details for the supplied table name")
-  public List<TabletInformation> getTablets(@PathParam(TABLEID_PARAM_KEY) String tableId) {
-    List<TabletInformation> ti =
-        monitor.getInformationFetcher().getSummaryForEndpoint().getTablets(TableId.of(tableId));
-    if (ti == null) {
+  @Description("Returns per tablet server tablet rollups for the supplied TableId")
+  public Collection<TabletServerSummary>
+      getTableTabletServers(@PathParam(TABLEID_PARAM_KEY) String tableId) {
+    Collection<TabletServerSummary> summaries = monitor.getInformationFetcher()
+        .getSummaryForEndpoint().getTabletServerSummaries(TableId.of(tableId));
+    if (summaries == null) {
       throw new NotFoundException(tableId + " not found");
     }
-    return ti;
+    return summaries;
   }
 
   @GET
