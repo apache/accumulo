@@ -22,7 +22,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.util.Set;
 import java.util.UUID;
-import java.util.function.Consumer;
 
 import org.apache.accumulo.core.conf.ConfigurationCopy;
 import org.apache.accumulo.core.conf.Property;
@@ -72,14 +71,12 @@ public class TabletNameGeneratorTest {
     EasyMock.expect(context.getBaseUris()).andReturn(Set.of(baseUri)).anyTimes();
     EasyMock.expect(context.getUniqueNameAllocator()).andReturn(allocator).anyTimes();
 
-    Consumer<String> dirCreator = (dir) -> {};
-
     EasyMock.replay(tableConf, vm, allocator, context);
 
     ReferencedTabletFile rtf =
-        TabletNameGenerator.getNextDataFilenameForMajc(false, context, ke1, dirName, dirCreator);
+        TabletNameGenerator.getNextDataFilenameForMajc(false, context, ke1, dirName);
     assertEquals("ANextFileName.rf", rtf.getFileName());
-    rtf = TabletNameGenerator.getNextDataFilenameForMajc(true, context, ke1, dirName, dirCreator);
+    rtf = TabletNameGenerator.getNextDataFilenameForMajc(true, context, ke1, dirName);
     assertEquals("CNextFileName.rf", rtf.getFileName());
 
     EasyMock.verify(tableConf, vm, allocator, context);
