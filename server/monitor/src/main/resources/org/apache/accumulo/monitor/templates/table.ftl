@@ -75,24 +75,3 @@
           </table>
         </div>
       </div>
-      <br><br>
-      <!-- Section for tablets details DataTable -->
-      <div class="row">
-        <div class="col-xs-12">
-          <table id="tabletsList" class="table caption-top table-bordered table-striped table-condensed">
-            <caption><span class="table-caption">Tablet Details</span></caption>
-            <thead>
-              <tr>
-                <th>Tablet ID</th>
-                <th class="big-size">Estimated Size</th>
-                <th class="big-num">Estimated Entries</th>
-                <th>Availability</th>
-                <th class="big-num">Files</th>
-                <th class="big-num">WALs</th>
-                <th>Location</th>
-              </tr>
-            </thead>
-            <tbody></tbody>
-          </table>
-        </div>
-      </div>

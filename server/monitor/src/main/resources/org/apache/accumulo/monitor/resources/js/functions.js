@@ -540,17 +540,6 @@ function getStats() {
 }
 
 /**
- * REST GET call for /tables/{name}/tablets,
- * stores it on a sessionStorage variable
- * @param {string} name Table name
- */
-function getTableTablets(name) {
-  const url = `${REST_V2_PREFIX}/tables/${name}/tablets`;
-  const sessionDataVar = `tableTablets_${name}`;
-  return getJSONForTable(url, sessionDataVar);
-}
-
-/**
  * REST GET call for /recovery,
  * stores it on a sessionStorage variable
  */

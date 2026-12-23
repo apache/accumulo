@@ -30,7 +30,7 @@ import static org.apache.accumulo.monitor.next.SystemInformation.AlertPriority.I
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
-import java.util.Collections;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.HashMap;
@@ -462,6 +462,52 @@ public class SystemInformation {
     }
   }
 
+  public static class TabletServerSummary {
+
+    private final String tabletServer;
+    private final AtomicLong tabletCount = new AtomicLong();
+    private final AtomicLong estimatedEntries = new AtomicLong();
+    private final AtomicLong estimatedSize = new AtomicLong();
+    private final AtomicLong numFiles = new AtomicLong();
+    private final AtomicLong numWalLogs = new AtomicLong();
+
+    public TabletServerSummary(String tabletServer) {
+      this.tabletServer = tabletServer;
+    }
+
+    public String getTabletServer() {
+      return tabletServer;
+    }
+
+    public long getTabletCount() {
+      return tabletCount.get();
+    }
+
+    public long getEstimatedEntries() {
+      return estimatedEntries.get();
+    }
+
+    public long getEstimatedSize() {
+      return estimatedSize.get();
+    }
+
+    public long getNumFiles() {
+      return numFiles.get();
+    }
+
+    public long getNumWalLogs() {
+      return numWalLogs.get();
+    }
+
+    private void addTablet(TabletInformation info) {
+      tabletCount.incrementAndGet();
+      estimatedEntries.addAndGet(info.getEstimatedEntries());
+      estimatedSize.addAndGet(info.getEstimatedSize());
+      numFiles.addAndGet(info.getNumFiles());
+      numWalLogs.addAndGet(info.getNumWalLogs());
+    }
+  }
+
   public static class ProcessSummary {
     private final Set<ServerId> responded = ConcurrentHashMap.newKeySet();
     private final Set<ServerId> notResponded = ConcurrentHashMap.newKeySet();
@@ -664,7 +710,8 @@ public class SystemInformation {
 
   // Table Information
   private final Map<TableId,TableSummary> tables = new ConcurrentHashMap<>();
-  private final Map<TableId,List<TabletInformation>> tablets = new ConcurrentHashMap<>();
+  private final Map<TableId,Map<String,TabletServerSummary>> tabletServerSummaries =
+      new ConcurrentHashMap<>();
   private final RecoveryInformation recoveries = new RecoveryInformation();
 
   // Scan Information
@@ -713,7 +760,7 @@ public class SystemInformation {
     queuedRgCompactions.clear();
     longRunningCompactionsByRg.clear();
     tables.clear();
-    tablets.clear();
+    tabletServerSummaries.clear();
     deployment.clear();
     alerts.clear();
     runningCompactionsPerGroup.clear();
@@ -1153,8 +1200,10 @@ public class SystemInformation {
 
   public void processTabletInformation(TableId tableId, String tableName, TabletInformation info) {
     final SanitizedTabletInformation sti = new SanitizedTabletInformation(info);
-    tablets.computeIfAbsent(tableId, (t) -> Collections.synchronizedList(new ArrayList<>()))
-        .add(sti);
+    String tabletServer = sti.getLocation()
+        .map(location -> location.substring(location.indexOf(':') + 1)).orElse("UNASSIGNED");
+    tabletServerSummaries.computeIfAbsent(tableId, (t) -> new ConcurrentHashMap<>())
+        .computeIfAbsent(tabletServer, TabletServerSummary::new).addTablet(sti);
     tables.computeIfAbsent(tableId, (t) -> new TableSummary(tableName)).addTablet(sti,
         instanceOverview);
     if (sti.getNumWalLogs() > 0) {
@@ -1640,8 +1689,9 @@ public class SystemInformation {
     return this.tables;
   }
 
-  public List<TabletInformation> getTablets(TableId tableId) {
-    return this.tablets.get(tableId);
+  public Collection<TabletServerSummary> getTabletServerSummaries(TableId tableId) {
+    var summaries = this.tabletServerSummaries.get(tableId);
+    return summaries == null ? null : summaries.values();
   }
 
   public RecoveryInformation getRecoveryInformation() {
