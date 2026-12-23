@@ -340,6 +340,7 @@ public interface TableOperations {
    * @param end last tablet to be compacted contains this row, null means the last tablet in table
    * @param flush when true, table memory is flushed before compaction starts
    * @param wait when true, the call will not return until compactions are finished
+   * @throws TableOfflineException if the table is offline or goes offline during the operation
    */
   void compact(String tableName, Text start, Text end, boolean flush, boolean wait)
       throws AccumuloSecurityException, TableNotFoundException, AccumuloException;
@@ -357,6 +358,7 @@ public interface TableOperations {
    *        others will fail.
    * @param flush when true, table memory is flushed before compaction starts
    * @param wait when true, the call will not return until compactions are finished
+   * @throws TableOfflineException if the table is offline or goes offline during the operation
    * @since 1.5.0
    */
   void compact(String tableName, Text start, Text end, List<IteratorSetting> iterators,
@@ -386,6 +388,7 @@ public interface TableOperations {
    *
    * @param tableName the table to compact
    * @param config the configuration to use
+   * @throws TableOfflineException if the table is offline or goes offline during the operation
    *
    * @since 1.7.0
    */

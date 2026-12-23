@@ -18,12 +18,14 @@
  */
 package org.apache.accumulo.test;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.apache.accumulo.core.util.UtilWaitThread.sleepUninterruptibly;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.nio.ByteBuffer;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -42,6 +44,7 @@ import java.util.TreeSet;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
+import org.apache.accumulo.core.Constants;
 import org.apache.accumulo.core.client.Accumulo;
 import org.apache.accumulo.core.client.AccumuloClient;
 import org.apache.accumulo.core.client.AccumuloException;
@@ -51,21 +54,36 @@ import org.apache.accumulo.core.client.IteratorSetting;
 import org.apache.accumulo.core.client.Scanner;
 import org.apache.accumulo.core.client.TableExistsException;
 import org.apache.accumulo.core.client.TableNotFoundException;
+import org.apache.accumulo.core.client.TableOfflineException;
 import org.apache.accumulo.core.client.admin.CloneConfiguration;
+import org.apache.accumulo.core.client.admin.CompactionConfig;
 import org.apache.accumulo.core.client.admin.DiskUsage;
 import org.apache.accumulo.core.client.admin.NewTableConfiguration;
 import org.apache.accumulo.core.client.admin.TableOperations;
 import org.apache.accumulo.core.client.admin.TimeType;
+import org.apache.accumulo.core.clientImpl.UserCompactionUtils;
+import org.apache.accumulo.core.clientImpl.thrift.TableOperation;
+import org.apache.accumulo.core.clientImpl.thrift.TableOperationExceptionType;
+import org.apache.accumulo.core.clientImpl.thrift.ThriftTableOperationException;
 import org.apache.accumulo.core.conf.Property;
 import org.apache.accumulo.core.data.Key;
 import org.apache.accumulo.core.data.Mutation;
 import org.apache.accumulo.core.data.PartialKey;
+import org.apache.accumulo.core.data.TableId;
 import org.apache.accumulo.core.data.Value;
 import org.apache.accumulo.core.data.constraints.DefaultKeySizeConstraint;
+import org.apache.accumulo.core.fate.ReadOnlyTStore.TStatus;
+import org.apache.accumulo.core.fate.ZooStore;
 import org.apache.accumulo.core.iterators.IteratorUtil;
+import org.apache.accumulo.core.manager.thrift.FateOperation;
+import org.apache.accumulo.core.manager.thrift.FateService;
+import org.apache.accumulo.core.rpc.ThriftUtil;
+import org.apache.accumulo.core.rpc.clients.ThriftClientTypes;
 import org.apache.accumulo.core.security.Authorizations;
 import org.apache.accumulo.core.security.TablePermission;
+import org.apache.accumulo.core.trace.TraceUtil;
 import org.apache.accumulo.harness.AccumuloClusterHarness;
+import org.apache.accumulo.server.ServerContext;
 import org.apache.accumulo.test.functional.BadIterator;
 import org.apache.accumulo.test.functional.FunctionalTestUtils;
 import org.apache.accumulo.test.util.Wait;
@@ -514,6 +532,87 @@ public class TableOperationsIT extends AccumuloClusterHarness {
         return table1Props.equals(table2Props) && table1Props.equals(table3Props);
       });
     }
+  }
+
+  @Test
+  public void compactOfflineTable() throws Exception {
+    final String tableName = getUniqueNames(1)[0];
+    TableOperations tableOps = accumuloClient.tableOperations();
+    tableOps.create(tableName);
+
+    try (BatchWriter bw = accumuloClient.createBatchWriter(tableName)) {
+      Mutation m = new Mutation("row1");
+      m.put("cf", "cq", new Value("val1"));
+      bw.addMutation(m);
+    }
+    tableOps.flush(tableName, null, null, true);
+    tableOps.offline(tableName, true);
+
+    ServerContext context = getServerContext();
+    TableId tableId = context.getTableId(tableName);
+    String tablePath = context.getZooKeeperRoot() + Constants.ZTABLES + "/" + tableId.canonical();
+    String flushIdBefore = new String(
+        context.getZooReaderWriter().getData(tablePath + Constants.ZTABLE_FLUSH_ID), UTF_8);
+    String compactIdBefore = new String(
+        context.getZooReaderWriter().getData(tablePath + Constants.ZTABLE_COMPACT_ID), UTF_8);
+
+    TableOfflineException noWaitEx = assertThrows(TableOfflineException.class,
+        () -> tableOps.compact(tableName, new CompactionConfig().setWait(false)));
+    assertTrue(noWaitEx.getMessage().contains(tableName));
+    assertTrue(noWaitEx.getMessage().contains(tableId.canonical()));
+
+    assertThrows(TableOfflineException.class,
+        () -> tableOps.compact(tableName, new CompactionConfig().setWait(true)));
+    assertThrows(TableOfflineException.class,
+        () -> tableOps.compact(tableName, new CompactionConfig().setFlush(false).setWait(false)));
+
+    assertEquals(flushIdBefore, new String(
+        context.getZooReaderWriter().getData(tablePath + Constants.ZTABLE_FLUSH_ID), UTF_8));
+    assertEquals(compactIdBefore, new String(
+        context.getZooReaderWriter().getData(tablePath + Constants.ZTABLE_COMPACT_ID), UTF_8));
+
+    // Verify FateServiceHandler also rejects TABLE_COMPACT directly without seeding a FATE tx.
+    FateService.Client fateClient = ThriftClientTypes.FATE.getConnectionWithRetry(context);
+    Long opid = null;
+    try {
+      opid = fateClient.beginFateOperation(TraceUtil.traceInfo(), context.rpcCreds());
+      long txid = opid;
+      List<ByteBuffer> args = List.of(ByteBuffer.wrap(tableId.canonical().getBytes(UTF_8)),
+          ByteBuffer.wrap(UserCompactionUtils.encode(new CompactionConfig().setWait(false))));
+      ThriftTableOperationException ttoe = assertThrows(ThriftTableOperationException.class,
+          () -> fateClient.executeFateOperation(TraceUtil.traceInfo(), context.rpcCreds(), txid,
+              FateOperation.TABLE_COMPACT, args, Map.of(), true));
+      assertEquals(TableOperation.COMPACT, ttoe.getOp());
+      assertEquals(TableOperationExceptionType.OFFLINE, ttoe.getType());
+      assertEquals(tableId.canonical(), ttoe.getTableId());
+
+      ZooStore<String> zooStore = new ZooStore<>(context.getZooKeeperRoot() + Constants.ZFATE,
+          context.getZooReaderWriter(), context.getZooCache());
+      zooStore.reserve(txid);
+      try {
+        assertEquals(TStatus.NEW, zooStore.getStatus(txid));
+      } finally {
+        zooStore.unreserve(txid, 0, TimeUnit.MILLISECONDS);
+      }
+      assertTrue(zooStore.getStack(txid).isEmpty());
+    } finally {
+      if (opid != null) {
+        fateClient.finishFateOperation(TraceUtil.traceInfo(), context.rpcCreds(), opid);
+      }
+      ThriftUtil.close(fateClient, context);
+    }
+
+    assertEquals(compactIdBefore, new String(
+        context.getZooReaderWriter().getData(tablePath + Constants.ZTABLE_COMPACT_ID), UTF_8));
+
+    tableOps.online(tableName, true);
+    tableOps.compact(tableName, new CompactionConfig().setWait(true));
+    assertTrue(Long
+        .parseLong(new String(
+            context.getZooReaderWriter().getData(tablePath + Constants.ZTABLE_COMPACT_ID), UTF_8))
+        > Long.parseLong(compactIdBefore));
+
+    tableOps.delete(tableName);
   }
 
 }

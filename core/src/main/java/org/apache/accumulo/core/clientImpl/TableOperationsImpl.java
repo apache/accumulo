@@ -880,6 +880,9 @@ public class TableOperationsImpl extends TableOperationsHelper {
     }
 
     TableId tableId = context.getTableId(tableName);
+    if (context.getTableState(tableId, true) == TableState.OFFLINE) {
+      throw new TableOfflineException(tableId, tableName);
+    }
     Text start = config.getStartRow();
     Text end = config.getEndRow();
 
