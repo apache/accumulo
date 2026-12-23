@@ -69,6 +69,7 @@ import org.apache.accumulo.core.metadata.schema.RootTabletMetadata;
 import org.apache.accumulo.core.metadata.schema.TabletMetadata;
 import org.apache.accumulo.core.metadata.schema.TabletMetadata.ColumnType;
 import org.apache.accumulo.core.metadata.schema.TabletMetadata.Location;
+import org.apache.accumulo.core.metadata.schema.TabletsMetadata;
 import org.apache.accumulo.core.metadata.schema.filters.NoCurrentLocationFilter;
 import org.apache.accumulo.core.metadata.schema.filters.TabletMetadataFilter;
 import org.apache.accumulo.core.process.thrift.MetricResponse;
@@ -102,42 +103,8 @@ public class InformationFetcher implements RemovalListener<ServerId,MetricRespon
 
   private static final Logger LOG = LoggerFactory.getLogger(InformationFetcher.class);
 
-  public static class InstanceSummary {
-    private final String instanceName;
-    private final String instanceUUID;
-    private final Set<String> zooKeepers;
-    private final Set<String> volumes;
-    private final String version;
-
-    public InstanceSummary(String instanceName, String instanceUUID, Set<String> zooKeepers,
-        Set<String> volumes, String version) {
-      super();
-      this.instanceName = instanceName;
-      this.instanceUUID = instanceUUID;
-      this.zooKeepers = zooKeepers;
-      this.volumes = volumes;
-      this.version = version;
-    }
-
-    public String getInstanceName() {
-      return instanceName;
-    }
-
-    public String getInstanceUUID() {
-      return instanceUUID;
-    }
-
-    public Set<String> getZooKeepers() {
-      return zooKeepers;
-    }
-
-    public Set<String> getVolumes() {
-      return volumes;
-    }
-
-    public String getVersion() {
-      return version;
-    }
+  public record InstanceSummary(String instanceName, String instanceUUID, Set<String> zooKeepers,
+      Set<String> volumes, String version) {
   }
 
   record UpdateTaskFuture(Future<?> future, UpdateTask<?> task) {
@@ -640,8 +607,6 @@ public class InformationFetcher implements RemovalListener<ServerId,MetricRespon
   private final Cache<ServerId,MetricResponse> allMetrics;
   private final Cache<ServerId,Boolean> retainedProblemServers;
   private final AtomicReference<SystemInformation> summaryRef = new AtomicReference<>();
-  private final ReadOnlyFateStore<Fate> readOnlyMFS;
-  private final ReadOnlyFateStore<Fate> readOnlyUFS;
   private final Map<FateInstanceType,ReadOnlyFateStore<Fate>> stores;
   private final TabletMetadataFilter noLocation = new NoCurrentLocationFilter();
 
@@ -652,15 +617,17 @@ public class InformationFetcher implements RemovalListener<ServerId,MetricRespon
         .expireAfterWrite(Duration.ofMinutes(10)).evictionListener(this::onRemoval).build();
     this.retainedProblemServers = Caffeine.newBuilder().executor(pool)
         .scheduler(Scheduler.systemScheduler()).expireAfterWrite(Duration.ofMinutes(10)).build();
+    ReadOnlyFateStore<Fate> readOnlyMFS;
     try {
-      this.readOnlyMFS = new MetaFateStore<>(ctx.getZooSession(), null, null);
+      readOnlyMFS = new MetaFateStore<>(ctx.getZooSession(), null, null);
     } catch (KeeperException | InterruptedException e) {
       if (e instanceof InterruptedException) {
         Thread.currentThread().interrupt();
       }
       throw new RuntimeException("Exception creating MetaFateStore", e);
     }
-    this.readOnlyUFS = new UserFateStore<>(ctx, SystemTables.FATE.tableName(), null, null);
+    ReadOnlyFateStore<Fate> readOnlyUFS =
+        new UserFateStore<>(ctx, SystemTables.FATE.tableName(), null, null);
     this.stores = Map.of(FateInstanceType.META, readOnlyMFS, FateInstanceType.USER, readOnlyUFS);
   }
 
@@ -722,8 +689,11 @@ public class InformationFetcher implements RemovalListener<ServerId,MetricRespon
     // This is a background task because the tserver could go down and
     // the scanner inside Ample will sit there and wait.
     Runnable countTask = () -> {
-      metadataNoLocation.set(ctx.getAmple().readTablets().forTable(SystemTables.METADATA.tableId())
-          .fetch(ColumnType.LOCATION).filter(noLocation).build().stream().count());
+      try (TabletsMetadata tabletsMetadata =
+          ctx.getAmple().readTablets().forTable(SystemTables.METADATA.tableId())
+              .fetch(ColumnType.LOCATION).filter(noLocation).build()) {
+        metadataNoLocation.set(tabletsMetadata.stream().count());
+      }
     };
     Thread countThread = new Thread(countTask, "Metadata-Tablets-Location-Thread");
     countThread.start();
@@ -751,9 +721,7 @@ public class InformationFetcher implements RemovalListener<ServerId,MetricRespon
       // Verify location is alive
       Set<ServiceLockPath> servers = ctx.getServerPaths().getTabletServer(
           ResourceGroupPredicate.ANY, AddressSelector.exact(location.getHostAndPort()), true);
-      if (servers != null && !servers.isEmpty()) {
-        return true;
-      }
+      return servers != null && !servers.isEmpty();
     }
     return false;
   }
@@ -909,7 +877,7 @@ public class InformationFetcher implements RemovalListener<ServerId,MetricRespon
       while (!futures.isEmpty()) {
 
         if (NanoTime.millisElapsed(allFuturesAdded, NanoTime.now()) > monitorFetchTimeout) {
-          String message =
+          final String message =
               "Fetching information for Monitor has taken longer than %1$d ms. Cancelling all remaining tasks (%2$d) "
                   + "and monitor will display old information. Resolve issue causing this or increase property %3$s.";
           LOG.warn(String.format(message, monitorFetchTimeout, futures.size(),
