@@ -44,8 +44,10 @@ import org.apache.accumulo.core.client.BatchWriter;
 import org.apache.accumulo.core.client.MutationsRejectedException;
 import org.apache.accumulo.core.client.Scanner;
 import org.apache.accumulo.core.client.TableNotFoundException;
+import org.apache.accumulo.core.client.admin.DelegationTokenConfig;
 import org.apache.accumulo.core.client.security.SecurityErrorCode;
 import org.apache.accumulo.core.client.security.tokens.AuthenticationToken;
+import org.apache.accumulo.core.client.security.tokens.DelegationToken;
 import org.apache.accumulo.core.client.security.tokens.PasswordToken;
 import org.apache.accumulo.core.client.summary.Summary;
 import org.apache.accumulo.core.conf.Property;
@@ -440,7 +442,12 @@ public class PermissionsIT extends AccumuloClusterHarness {
         break;
       case OBTAIN_DELEGATION_TOKEN:
         if (saslEnabled()) {
-          // not implemented
+          loginAs(testUser);
+          AccumuloSecurityException e = assertThrows(AccumuloSecurityException.class,
+              () -> test_user_client.securityOperations()
+                  .getDelegationToken(new DelegationTokenConfig()),
+              "Should NOT be able to obtain a delegation token");
+          assertEquals(SecurityErrorCode.PERMISSION_DENIED, e.getSecurityErrorCode());
         }
         break;
       case GRANT:
@@ -631,7 +638,16 @@ public class PermissionsIT extends AccumuloClusterHarness {
         break;
       case OBTAIN_DELEGATION_TOKEN:
         if (saslEnabled()) {
-          // not implemented
+          loginAs(testUser);
+          DelegationToken token =
+              test_user_client.securityOperations().getDelegationToken(new DelegationTokenConfig());
+          assertNotNull(token);
+          try (AccumuloClient dtClient = Accumulo.newClient().from(test_user_client.properties())
+              .as(testUser.getPrincipal(), token).build()) {
+            assertEquals(testUser.getPrincipal(), dtClient.whoami());
+            assertTrue(dtClient.securityOperations().hasSystemPermission(testUser.getPrincipal(),
+                SystemPermission.OBTAIN_DELEGATION_TOKEN));
+          }
         }
         break;
       case GRANT:

@@ -224,8 +224,12 @@ public class MiniClusterHarness {
     // Make sure UserGroupInformation will do the correct login
     coreSite.set(CommonConfigurationKeysPublic.HADOOP_SECURITY_AUTHENTICATION, "kerberos");
 
-    cfg.setRootUserName(kdc.getRootUser().getPrincipal());
+    ClusterUser rootUser = kdc.getRootUser();
+    cfg.setRootUserName(rootUser.getPrincipal());
 
     cfg.setClientProperty(ClientProperty.SASL_ENABLED, "true");
+    cfg.setClientProperty(ClientProperty.AUTH_TYPE, "kerberos");
+    cfg.setClientProperty(ClientProperty.AUTH_PRINCIPAL, rootUser.getPrincipal());
+    cfg.setClientProperty(ClientProperty.AUTH_TOKEN, rootUser.getKeytab().getAbsolutePath());
   }
 }
