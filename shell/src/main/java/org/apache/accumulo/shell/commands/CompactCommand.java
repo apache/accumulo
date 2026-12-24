@@ -31,6 +31,7 @@ import org.apache.accumulo.core.client.admin.CompactionConfig;
 import org.apache.accumulo.core.client.admin.PluginConfig;
 import org.apache.accumulo.core.compaction.CompactionSettings;
 import org.apache.accumulo.shell.Shell;
+import org.apache.accumulo.shell.ShellCommandException;
 import org.apache.accumulo.shell.ShellUtil;
 import org.apache.commons.cli.CommandLine;
 import org.apache.commons.cli.Option;
@@ -60,35 +61,27 @@ public class CompactCommand extends TableOperation {
   }
 
   @Override
-  protected void doTableOp(final Shell shellState, final String tableName)
-      throws AccumuloException, AccumuloSecurityException {
+  protected void doTableOp(final Shell shellState, final String tableName) throws AccumuloException,
+      AccumuloSecurityException, TableNotFoundException, ShellCommandException {
     // compact the tables
 
     if (cancel) {
-      try {
-        shellState.getAccumuloClient().tableOperations().cancelCompaction(tableName);
-        Shell.log.info("Compaction canceled for table {}", tableName);
-      } catch (TableNotFoundException e) {
-        throw new AccumuloException(e);
-      }
+      shellState.getAccumuloClient().tableOperations().cancelCompaction(tableName);
+      Shell.log.info("Compaction canceled for table {}", tableName);
     } else {
-      try {
-        if (compactionConfig.getWait()) {
-          Shell.log.info("Compacting table ...");
-        }
-
-        for (IteratorSetting iteratorSetting : compactionConfig.getIterators()) {
-          ScanCommand.ensureTserversCanLoadIterator(shellState, tableName,
-              iteratorSetting.getIteratorClass());
-        }
-
-        shellState.getAccumuloClient().tableOperations().compact(tableName, compactionConfig);
-
-        Shell.log.info("Compaction of table {} {} for given range", tableName,
-            compactionConfig.getWait() ? "completed" : "started");
-      } catch (Exception ex) {
-        throw new AccumuloException(ex);
+      if (compactionConfig.getWait()) {
+        Shell.log.info("Compacting table ...");
       }
+
+      for (IteratorSetting iteratorSetting : compactionConfig.getIterators()) {
+        ScanCommand.ensureTserversCanLoadIterator(shellState, tableName,
+            iteratorSetting.getIteratorClass());
+      }
+
+      shellState.getAccumuloClient().tableOperations().compact(tableName, compactionConfig);
+
+      Shell.log.info("Compaction of table {} {} for given range", tableName,
+          compactionConfig.getWait() ? "completed" : "started");
     }
   }
 

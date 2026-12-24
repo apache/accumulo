@@ -55,6 +55,7 @@ import org.apache.accumulo.core.client.AccumuloClient;
 import org.apache.accumulo.core.client.AccumuloException;
 import org.apache.accumulo.core.client.IteratorSetting;
 import org.apache.accumulo.core.client.Scanner;
+import org.apache.accumulo.core.client.TableOfflineException;
 import org.apache.accumulo.core.client.sample.RowColumnSampler;
 import org.apache.accumulo.core.client.sample.RowSampler;
 import org.apache.accumulo.core.client.security.tokens.AuthenticationToken;
@@ -800,6 +801,29 @@ public class ShellServerIT extends SharedMiniClusterBase {
     ts.exec("scan", true, "v901", false);
 
     ts.exec("deletetable -f " + table);
+  }
+
+  @Test
+  public void testCompactOfflineTable() throws Exception {
+    final String table = getUniqueNames(1)[0];
+
+    ts.exec("createtable " + table, true);
+    String tableId = getTableId(table);
+    ts.exec("offline " + table, true);
+
+    String expectedMsg = TableOfflineException.class.getName() + ": Table " + table + " (" + tableId
+        + ") is offline";
+    String output = ts.exec("compact -t " + table, false, expectedMsg, true);
+    assertFalse(output.contains(AccumuloException.class.getName()),
+        "Unexpected AccumuloException wrapper in output: " + output);
+
+    output = ts.exec("compact -t " + table + " -w", false, expectedMsg, true);
+    assertFalse(output.contains(AccumuloException.class.getName()),
+        "Unexpected AccumuloException wrapper in output: " + output);
+
+    ts.exec("online -w " + table, true);
+    ts.exec("compact -t " + table + " -w", true);
+    ts.exec("deletetable -f " + table, true);
   }
 
   @Test

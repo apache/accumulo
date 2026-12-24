@@ -567,6 +567,11 @@ class FateServiceHandler implements FateService.Iface {
           throw new ThriftSecurityException(c.getPrincipal(), SecurityErrorCode.PERMISSION_DENIED);
         }
 
+        if (manager.getContext().getTableState(tableId, true) == TableState.OFFLINE) {
+          throw new ThriftTableOperationException(tableId.canonical(), null, tableOp,
+              TableOperationExceptionType.OFFLINE, "Table is offline");
+        }
+
         goalMessage += "Compact table (" + tableId + ") with config " + compactionConfig;
         manager.fate().seedTransaction(op.toString(), opid,
             new TraceRepo<>(new CompactRange(namespaceId, tableId, compactionConfig)), autoCleanup,
