@@ -110,4 +110,22 @@ public class RangeInputSplitTest {
     assertEquals(split.getExecutionHints(), newSplit.getExecutionHints());
   }
 
+  @Test
+  public void testGetLengthNegativeOverflow() throws IOException {
+    byte[] end = new byte[7];
+    Arrays.fill(end, (byte) 0xFF);
+    RangeInputSplit split = new RangeInputSplit("table", "1",
+        new Range(new Key("aaaaaaa"), new Key(end)), new String[] {"localhost"});
+    assertEquals(Long.MAX_VALUE, split.getLength());
+  }
+
+  @Test
+  public void testGetLengthZeroOverflow() throws IOException {
+    // every bit of the first seven bytes differs and the row lengths differ
+    byte[] end = new byte[8];
+    Arrays.fill(end, (byte) 0xFF);
+    RangeInputSplit split = new RangeInputSplit("table", "1",
+        new Range(new Key(new byte[7]), new Key(end)), new String[] {"localhost"});
+    assertEquals(Long.MAX_VALUE, split.getLength());
+  }
 }
