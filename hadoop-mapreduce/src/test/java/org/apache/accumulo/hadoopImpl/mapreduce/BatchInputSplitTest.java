@@ -20,6 +20,7 @@ package org.apache.accumulo.hadoopImpl.mapreduce;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -27,6 +28,7 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
@@ -106,5 +108,53 @@ public class BatchInputSplitTest {
     assertEquals(split.getTableName(), newSplit.getTableName());
     assertEquals(split.getFetchedColumns(), newSplit.getFetchedColumns());
     assertEquals(split.getIterators(), newSplit.getIterators());
+  }
+
+  private static long getLength(Range... ranges) throws IOException {
+    return new BatchInputSplit("table", TableId.of("1"), List.of(ranges),
+        new String[] {"localhost"}).getLength();
+  }
+
+  private static byte[] filledRow(int length) {
+    byte[] row = new byte[length];
+    Arrays.fill(row, (byte) 0xFF);
+    return row;
+  }
+
+  @Test
+  public void testGetLengthRangeOverflow() throws IOException {
+    Range small = new Range(new Key("a"), new Key("b"));
+    Range negative = new Range(new Key("aaaaaaa"), new Key(filledRow(7)));
+    // every bit of the first seven bytes differs and the row lengths differ
+    Range zero = new Range(new Key(new byte[7]), new Key(filledRow(8)));
+
+    assertEquals(Long.MAX_VALUE, getLength(negative));
+    assertEquals(Long.MAX_VALUE, getLength(zero));
+    assertEquals(Long.MAX_VALUE, getLength(small, negative));
+    assertEquals(Long.MAX_VALUE, getLength(negative, small));
+    // two negative lengths can wrap around to a positive sum
+    assertEquals(Long.MAX_VALUE, getLength(negative, negative));
+    // a zero length would otherwise be hidden by the other range
+    assertEquals(Long.MAX_VALUE, getLength(zero, small));
+  }
+
+  @Test
+  public void testGetLengthSumOverflow() throws IOException {
+    // the length of this range is positive, but adding it twice overflows
+    Range large = new Range(new Key(new byte[7]), new Key("aaaaaaa"));
+
+    long length = getLength(large);
+    assertTrue(length > 0 && length < Long.MAX_VALUE, "Unexpected length " + length);
+    assertEquals(Long.MAX_VALUE, getLength(large, large));
+    // enough ranges for the sum to wrap around to a positive number
+    assertEquals(Long.MAX_VALUE, getLength(large, large, large));
+  }
+
+  @Test
+  public void testGetLengthWithoutOverflow() throws IOException {
+    Range range = new Range(new Key("a"), new Key("b"));
+    // ('a' ^ 'b') << 8, plus 1 for each range
+    assertEquals(769, getLength(range));
+    assertEquals(1538, getLength(range, range));
   }
 }
