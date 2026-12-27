@@ -75,6 +75,14 @@ function createDataTable() {
         "title": "State"
       },
       {
+        "data": "manager",
+        "title": "Reserving Manager",
+        "render": function (data, type) {
+          if (!data) return type === 'display' ? '&mdash;' : '';
+          return type === 'display' ? escapeHtml(data) : data;
+        }
+      },
+      {
         "data": "created",
         "title": "Created",
         "render": function (data, type, row) {

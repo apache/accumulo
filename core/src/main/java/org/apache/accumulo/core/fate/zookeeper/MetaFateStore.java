@@ -605,7 +605,8 @@ public class MetaFateStore<T> extends AbstractFateStore<T> {
     long createdTime = stat.getCtime();
 
     return new TxSnapshot<>(fateData.status, (FateOperation) fateData.txInfo.get(TxInfo.FATE_OP),
-        fateData.repoDeque.peek(), createdTime);
+        fateData.repoDeque.peek(), createdTime,
+        fateData.reservation.map(FateReservation::getLockID).orElse(null));
   }
 
   @Override

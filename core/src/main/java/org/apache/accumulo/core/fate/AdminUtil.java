@@ -43,6 +43,7 @@ import org.apache.accumulo.core.fate.zookeeper.DistributedReadWriteLock.LockType
 import org.apache.accumulo.core.fate.zookeeper.FateLock;
 import org.apache.accumulo.core.fate.zookeeper.FateLock.FateLockPath;
 import org.apache.accumulo.core.fate.zookeeper.LockRange;
+import org.apache.accumulo.core.fate.zookeeper.ZooUtil.LockID;
 import org.apache.accumulo.core.fate.zookeeper.ZooUtil.NodeMissingPolicy;
 import org.apache.accumulo.core.lock.ServiceLockPaths.ServiceLockPath;
 import org.apache.accumulo.core.util.Retry;
@@ -74,10 +75,11 @@ public class AdminUtil<T> {
     private final long timeCreated;
     private final LockRange lockRange;
     private final String details;
+    private final LockID reservedBy;
 
     private TransactionStatus(FateId fateId, FateInstanceType instanceType, TStatus status,
         Fate.FateOperation fateOp, List<String> hlocks, List<String> wlocks, String top,
-        Long timeCreated, LockRange lockRange, String details) {
+        Long timeCreated, LockRange lockRange, String details, LockID reservedBy) {
 
       this.fateId = fateId;
       this.instanceType = instanceType;
@@ -89,6 +91,7 @@ public class AdminUtil<T> {
       this.timeCreated = timeCreated;
       this.lockRange = lockRange;
       this.details = details;
+      this.reservedBy = reservedBy;
     }
 
     /**
@@ -159,6 +162,11 @@ public class AdminUtil<T> {
      */
     public String getDetails() {
       return details;
+    }
+
+    /** @return the service lock of the process that reserved this transaction, if any */
+    public Optional<LockID> getReservedBy() {
+      return Optional.ofNullable(reservedBy);
     }
   }
 
@@ -414,7 +422,8 @@ public class AdminUtil<T> {
               && includeByInstanceType(fateId.getType(), typesFilter)) {
             statuses.add(new TransactionStatus(fateId, type, txSnapshot.status(), fateOp, hlocks,
                 wlocks, top, txSnapshot.timeCreated(),
-                lockRanges.getOrDefault(fateId, LockRange.infinite()), details));
+                lockRanges.getOrDefault(fateId, LockRange.infinite()), details,
+                txSnapshot.reservedBy()));
           }
         });
       }

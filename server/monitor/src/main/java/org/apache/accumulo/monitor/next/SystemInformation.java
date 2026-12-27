@@ -72,6 +72,7 @@ import org.apache.accumulo.core.fate.AdminUtil.TransactionStatus;
 import org.apache.accumulo.core.fate.Fate.FateOperation;
 import org.apache.accumulo.core.fate.FateInstanceType;
 import org.apache.accumulo.core.fate.ReadOnlyFateStore.TStatus;
+import org.apache.accumulo.core.fate.zookeeper.ZooUtil.LockID;
 import org.apache.accumulo.core.lock.ServiceLockPaths.AddressSelector;
 import org.apache.accumulo.core.lock.ServiceLockPaths.ResourceGroupPredicate;
 import org.apache.accumulo.core.lock.ServiceLockPaths.ServiceLockPath;
@@ -623,7 +624,8 @@ public class SystemInformation {
   }
 
   public record FateTransaction(FateInstanceType type, FateOperation op, String id, TStatus status,
-      long created, List<String> heldLocks, List<String> waitingLocks, LockRangeType lockRange) {
+      long created, List<String> heldLocks, List<String> waitingLocks, LockRangeType lockRange,
+      String manager) {
   }
 
   public record Scan(String server, String type, String resourceGroup, String tableId,
@@ -1197,6 +1199,7 @@ public class SystemInformation {
   }
 
   public void processFateTransactions(List<TransactionStatus> transactions) {
+    Map<LockID,Optional<String>> managers = new HashMap<>();
     transactions.forEach(t -> {
       FateOperation op = t.getFateOp();
       TStatus status = t.getStatus();
@@ -1211,10 +1214,17 @@ public class SystemInformation {
           instanceOverview.getIngestBulkImportRunning().incrementAndGet();
         }
       }
+      String manager = null;
+      if (t.getReservedBy().isPresent()) {
+        LockID lock = t.getReservedBy().orElseThrow();
+        manager = managers.computeIfAbsent(lock,
+            key -> Optional.ofNullable(FateManagerResolver.resolve(key, ctx.getZooCache())))
+            .orElse(null);
+      }
       fateTransactions
           .add(new FateTransaction(t.getInstanceType(), op, t.getFateId().getTxUUIDStr(), status,
               t.getTimeCreated(), t.getHeldLocks(), t.getWaitingLocks(),
-              t.getLockRange().isInfinite() ? LockRangeType.FULL : LockRangeType.PARTIAL));
+              t.getLockRange().isInfinite() ? LockRangeType.FULL : LockRangeType.PARTIAL, manager));
     });
   }
 

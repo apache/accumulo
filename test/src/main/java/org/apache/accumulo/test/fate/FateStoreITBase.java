@@ -50,6 +50,7 @@ import java.util.stream.Collectors;
 import org.apache.accumulo.core.data.TableId;
 import org.apache.accumulo.core.dataImpl.KeyExtent;
 import org.apache.accumulo.core.fate.AbstractFateStore;
+import org.apache.accumulo.core.fate.AdminUtil;
 import org.apache.accumulo.core.fate.Fate.TxInfo;
 import org.apache.accumulo.core.fate.FateId;
 import org.apache.accumulo.core.fate.FateInstanceType;
@@ -165,6 +166,33 @@ public abstract class FateStoreITBase extends SharedMiniClusterBase
       txStore.delete();
     }
 
+  }
+
+  @Test
+  public void testReservationInSnapshot() throws Exception {
+    executeTest(this::testReservationInSnapshot);
+  }
+
+  protected void testReservationInSnapshot(FateStore<TestEnv> store, ServerContext sctx) {
+    FateId id = store.create();
+    assertNull(store.readSnapshot(id).reservedBy());
+    var tx = store.reserve(id);
+    try {
+      FateStore.FateReservation reservation;
+      try (var entries = store.list()) {
+        reservation = entries.filter(s -> s.getFateId().equals(id)).findFirst()
+            .orElseThrow().getFateReservation().orElseThrow();
+      }
+      assertEquals(reservation.getLockID(), store.readSnapshot(id).reservedBy());
+      var statuses = AdminUtil.getTransactionStatus(Map.of(store.type(), store), Set.of(id), null,
+          null, new HashMap<>(), new HashMap<>(), Map.of(), false);
+      assertEquals(Optional.of(reservation.getLockID()),
+          statuses.getTransactions().get(0).getReservedBy());
+    } finally {
+      tx.unreserve(Duration.ZERO);
+    }
+    assertNull(store.readSnapshot(id).reservedBy());
+    store.reserve(id).delete();
   }
 
   @Test
