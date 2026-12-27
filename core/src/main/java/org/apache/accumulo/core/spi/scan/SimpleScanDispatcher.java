@@ -21,6 +21,7 @@ package org.apache.accumulo.core.spi.scan;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -89,7 +90,7 @@ public class SimpleScanDispatcher implements ScanDispatcher {
         hintScanTypes.add(hintScanType);
       } else if (cacheMatcher.matches()) {
         String hintScanType = cacheMatcher.group(1);
-        CacheUsage usage = CacheUsage.valueOf(v.toUpperCase());
+        CacheUsage usage = CacheUsage.valueOf(v.toUpperCase(Locale.ROOT));
         String cacheType = cacheMatcher.group(3);
 
         hintScanTypes.add(hintScanType);
