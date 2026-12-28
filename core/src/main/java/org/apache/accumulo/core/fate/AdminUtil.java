@@ -570,7 +570,7 @@ public class AdminUtil<T> {
         Thread.currentThread().interrupt();
         throw new IllegalArgumentException(e);
       }
-      store.deleteDeadReservations(Set.of(FatePartition.all(store.type())));
+      store.deleteDeadReservations(Set.of(FatePartition.single(fateId)));
       reserveAttempt = store.tryReserve(fateId);
     }
     if (reserveAttempt.isPresent()) {

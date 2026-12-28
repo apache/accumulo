@@ -480,6 +480,46 @@ public abstract class FateStoreITBase extends SharedMiniClusterBase
     }
   }
 
+  private static final UUID SINGLE_UUID = new UUID(1, -1);
+  private static final UUID NEXT_UUID = new UUID(2, 0);
+
+  @Test
+  public void testSinglePartition() throws Exception {
+    AtomicInteger index = new AtomicInteger(0);
+    List<UUID> uuids = List.of(SINGLE_UUID, NEXT_UUID);
+    executeTest(this::testSinglePartition, AbstractFateStore.DEFAULT_MAX_DEFERRED,
+        new AbstractFateStore.FateIdGenerator() {
+          @Override
+          public FateId fromTypeAndKey(FateInstanceType instanceType, FateKey fateKey) {
+            throw new UnsupportedOperationException();
+          }
+
+          @Override
+          public FateId newRandomId(FateInstanceType instanceType) {
+            return FateId.from(instanceType, uuids.get(index.getAndIncrement()));
+          }
+        });
+  }
+
+  protected void testSinglePartition(FateStore<TestEnv> store, ServerContext sctx)
+      throws Exception {
+    var fateId = store.create();
+    var nextFateId = store.create();
+    var txStore = store.reserve(fateId);
+    var nextTxStore = store.reserve(nextFateId);
+    try {
+      assertEquals(Set.of(fateId),
+          store.getActiveReservations(Set.of(FatePartition.single(fateId))).keySet());
+      assertEquals(Set.of(nextFateId),
+          store.getActiveReservations(Set.of(FatePartition.single(nextFateId))).keySet());
+    } finally {
+      txStore.delete();
+      txStore.unreserve(Duration.ZERO);
+      nextTxStore.delete();
+      nextTxStore.unreserve(Duration.ZERO);
+    }
+  }
+
   public static final UUID DUPLICATE_UUID = UUID.randomUUID();
 
   public static final List<UUID> UUIDS = List.of(DUPLICATE_UUID, DUPLICATE_UUID, UUID.randomUUID());

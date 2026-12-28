@@ -48,6 +48,16 @@ public record FatePartition(FateId start, FateId end) {
 
   private static final UUID LAST_UUID = new UUID(-1, -1);
 
+  public static FatePartition single(FateId fateId) {
+    var uuid = fateId.getTxUUID();
+    if (uuid.equals(LAST_UUID)) {
+      return new FatePartition(fateId, fateId);
+    }
+    long lsb = uuid.getLeastSignificantBits() + 1;
+    long msb = uuid.getMostSignificantBits() + (lsb == 0 ? 1 : 0);
+    return new FatePartition(fateId, FateId.from(fateId.getType(), new UUID(msb, lsb)));
+  }
+
   public boolean isEndInclusive() {
     return end.getTxUUID().equals(LAST_UUID);
   }
