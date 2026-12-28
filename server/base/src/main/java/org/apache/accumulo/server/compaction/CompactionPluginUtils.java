@@ -24,7 +24,6 @@ import java.net.URI;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -63,12 +62,9 @@ import org.apache.accumulo.core.metadata.StoredTabletFile;
 import org.apache.accumulo.core.metadata.schema.DataFileValue;
 import org.apache.accumulo.core.sample.impl.SamplerConfigurationImpl;
 import org.apache.accumulo.core.spi.common.ServiceEnvironment;
-import org.apache.accumulo.core.spi.compaction.CompactionDispatch;
 import org.apache.accumulo.core.spi.compaction.CompactionDispatcher;
-import org.apache.accumulo.core.spi.compaction.CompactionKind;
 import org.apache.accumulo.core.spi.compaction.CompactionPlanner;
 import org.apache.accumulo.core.spi.compaction.CompactionServiceId;
-import org.apache.accumulo.core.spi.compaction.CompactionServices;
 import org.apache.accumulo.core.summary.SummarizerFactory;
 import org.apache.accumulo.core.summary.SummaryCollection;
 import org.apache.accumulo.core.summary.SummaryReader;
@@ -388,46 +384,5 @@ public class CompactionPluginUtils {
           .map(AbstractId::canonical).collect(Collectors.toUnmodifiableSet()));
     }
     return groups;
-  }
-
-  /**
-   * Returns the compaction services a table uses for system and user compactions. Services only
-   * used with execution hints are not included. A returned service may not be configured.
-   */
-  public static Set<CompactionServiceId> getCompactionServices(ServerContext ctx, TableId tableId,
-      Set<CompactionServiceId> configuredServices) {
-
-    final CompactionDispatcher dispatcher =
-        ctx.getTableConfiguration(tableId).getCompactionDispatcher();
-    final ServiceEnvironment senv = new ServiceEnvironmentImpl(ctx);
-    final Set<CompactionServiceId> services = new HashSet<>();
-
-    for (CompactionKind kind : CompactionKind.values()) {
-      final var dispatchParameters = new CompactionDispatcher.DispatchParameters() {
-        @Override
-        public CompactionServices getCompactionServices() {
-          return () -> configuredServices;
-        }
-
-        @Override
-        public ServiceEnvironment getServiceEnv() {
-          return senv;
-        }
-
-        @Override
-        public CompactionKind getCompactionKind() {
-          return kind;
-        }
-
-        @Override
-        public Map<String,String> getExecutionHints() {
-          return Map.of();
-        }
-      };
-
-      CompactionDispatch compactionDispatch = dispatcher.dispatch(dispatchParameters);
-      services.add(compactionDispatch.getService());
-    }
-    return services;
   }
 }

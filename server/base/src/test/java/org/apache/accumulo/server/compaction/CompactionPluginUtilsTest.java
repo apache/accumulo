@@ -29,15 +29,10 @@ import java.util.Set;
 import org.apache.accumulo.core.conf.ConfigurationCopy;
 import org.apache.accumulo.core.conf.DefaultConfiguration;
 import org.apache.accumulo.core.conf.Property;
-import org.apache.accumulo.core.data.TableId;
-import org.apache.accumulo.core.spi.compaction.CompactionDispatch;
-import org.apache.accumulo.core.spi.compaction.CompactionDispatcher;
-import org.apache.accumulo.core.spi.compaction.CompactionKind;
 import org.apache.accumulo.core.spi.compaction.CompactionServiceId;
 import org.apache.accumulo.core.spi.compaction.RatioBasedCompactionPlanner;
 import org.apache.accumulo.core.util.cache.Caches;
 import org.apache.accumulo.server.ServerContext;
-import org.apache.accumulo.server.conf.TableConfiguration;
 import org.junit.jupiter.api.Test;
 
 public class CompactionPluginUtilsTest {
@@ -62,24 +57,5 @@ public class CompactionPluginUtilsTest {
         CompactionPluginUtils.getCompactionResourceGroupsByService(context));
     assertEquals(Set.of("default", "small", "large"),
         CompactionPluginUtils.getConfiguredCompactionResourceGroups(context));
-  }
-
-  @Test
-  public void testCompactionServices() {
-    TableId tableId = TableId.of("1");
-    // use a different service for each kind of compaction
-    CompactionDispatcher dispatcher = params -> CompactionDispatch.builder()
-        .toService(params.getCompactionKind() == CompactionKind.USER ? CS1 : DEFAULT).build();
-
-    TableConfiguration tableConf = createMock(TableConfiguration.class);
-    expect(tableConf.getCompactionDispatcher()).andReturn(dispatcher).anyTimes();
-    ServerContext context = createMock(ServerContext.class);
-    expect(context.getConfiguration()).andReturn(DefaultConfiguration.getInstance()).anyTimes();
-    expect(context.getCaches()).andReturn(Caches.getInstance()).anyTimes();
-    expect(context.getTableConfiguration(tableId)).andReturn(tableConf).anyTimes();
-    replay(tableConf, context);
-
-    assertEquals(Set.of(DEFAULT, CS1),
-        CompactionPluginUtils.getCompactionServices(context, tableId, Set.of(DEFAULT, CS1)));
   }
 }
