@@ -21,31 +21,37 @@ package org.apache.accumulo.test;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Duration;
+import java.util.List;
 
+import org.apache.accumulo.compactor.Compactor;
 import org.apache.accumulo.coordinator.CompactionCoordinator;
 import org.apache.accumulo.core.Constants;
 import org.apache.accumulo.core.fate.zookeeper.ZooReaderWriter;
-import org.apache.accumulo.core.fate.zookeeper.ZooUtil;
+import org.apache.accumulo.core.spi.scan.ScanServerSelector;
+import org.apache.accumulo.core.util.compaction.ExternalCompactionUtil;
 import org.apache.accumulo.harness.MiniClusterConfigurationCallback;
 import org.apache.accumulo.harness.SharedMiniClusterBase;
+import org.apache.accumulo.minicluster.ServerType;
 import org.apache.accumulo.miniclusterImpl.MiniAccumuloConfigImpl;
 import org.apache.accumulo.server.ServerContext;
 import org.apache.accumulo.test.util.Wait;
+import org.apache.accumulo.tserver.ScanServer;
 import org.apache.hadoop.conf.Configuration;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 public class EmptyServerLockCleanupIT extends SharedMiniClusterBase {
-  private static final String COMPACTOR_QUEUE = "cleanup-test";
+  private static final String COMPACTOR_QUEUE = "cleanup_test";
+  private static final long STARTUP_TIMEOUT = Duration.ofMinutes(2).toMillis();
   private static final long CLEANUP_TIMEOUT = Duration.ofMinutes(6).toMillis();
 
   private static class EmptyServerLockCleanupITConfiguration
       implements MiniClusterConfigurationCallback {
     @Override
     public void configureMiniCluster(MiniAccumuloConfigImpl cfg, Configuration coreSite) {
-      cfg.setNumScanServers(0);
-      cfg.setNumCompactors(0);
+      cfg.setNumScanServers(1);
+      cfg.setNumCompactors(1);
     }
   }
 
@@ -70,21 +76,31 @@ public class EmptyServerLockCleanupIT extends SharedMiniClusterBase {
   public void testEmptyServerLockNodesAreCleanedUp() throws Exception {
     ServerContext ctx = getCluster().getServerContext();
     ZooReaderWriter zrw = ctx.getZooReaderWriter();
-    String zooRoot = ctx.getZooKeeperRoot();
-    String scanServerPath = zooRoot + Constants.ZSSERVERS + "/localhost:12345";
-    String compactorQueuePath = zooRoot + Constants.ZCOMPACTORS + "/" + COMPACTOR_QUEUE;
-    String compactorPath = compactorQueuePath + "/localhost:12345";
 
-    zrw.putPersistentData(scanServerPath, new byte[0], ZooUtil.NodeExistsPolicy.FAIL);
-    zrw.mkdirs(compactorQueuePath);
-    zrw.putPersistentData(compactorPath, new byte[0], ZooUtil.NodeExistsPolicy.FAIL);
+    getCluster().getClusterControl().startScanServer(ScanServer.class, 1,
+        ScanServerSelector.DEFAULT_SCAN_SERVER_GROUP_NAME);
+    getCluster().getClusterControl().startCompactors(Compactor.class, 1, COMPACTOR_QUEUE);
 
-    assertTrue(zrw.exists(scanServerPath), "Expected empty scan-server node yet to be created");
-    assertTrue(zrw.exists(compactorPath), "Expected empty compactor node yet to be created");
+    Wait.waitFor(
+        () -> ctx.getScanServers().size() == 1 && ExternalCompactionUtil.getCompactorAddrs(ctx)
+            .getOrDefault(COMPACTOR_QUEUE, List.of()).size() == 1,
+        STARTUP_TIMEOUT, Wait.SLEEP_MILLIS, "Expected the scan server and compactor to register");
+
+    String scanServerAddress = ctx.getScanServers().keySet().iterator().next();
+    String compactorAddress =
+        ExternalCompactionUtil.getCompactorAddrs(ctx).get(COMPACTOR_QUEUE).get(0).toString();
+
+    String scanServerPath = ctx.getZooKeeperRoot() + Constants.ZSSERVERS + "/" + scanServerAddress;
+    String compactorPath = ctx.getZooKeeperRoot() + Constants.ZCOMPACTORS + "/" + COMPACTOR_QUEUE
+        + "/" + compactorAddress;
+
+    assertTrue(zrw.exists(scanServerPath), "Expected scan-server registration node");
+    assertTrue(zrw.exists(compactorPath), "Expected compactor registration node");
+
+    getCluster().getClusterControl().stopAllServers(ServerType.SCAN_SERVER);
+    getCluster().getClusterControl().stopAllServers(ServerType.COMPACTOR);
 
     Wait.waitFor(() -> !zrw.exists(scanServerPath) && !zrw.exists(compactorPath), CLEANUP_TIMEOUT,
-        Wait.SLEEP_MILLIS,
-        "The Manager and Compaction Coordinator should remove empty server lock nodes");
-
+        Wait.SLEEP_MILLIS, "Expected the stopped servers' registration nodes to be removed");
   }
 }
