@@ -73,6 +73,8 @@ import org.slf4j.LoggerFactory;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Preconditions;
 import com.google.common.base.Suppliers;
+import com.google.common.collect.RangeSet;
+import com.google.common.collect.TreeRangeSet;
 
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 
@@ -649,9 +651,11 @@ public class MetaFateStore<T> extends AbstractFateStore<T> {
   @Override
   protected Stream<FateIdStatus> getTransactions(Set<FatePartition> partitions,
       EnumSet<TStatus> statuses) {
-    var ranges = partitions.stream().map(FatePartition::toRange).toList();
-    return getTransactions(statuses)
-        .filter(fis -> ranges.stream().anyMatch(r -> r.contains(fis.getFateId())));
+
+    RangeSet<FateId> rangeSet = TreeRangeSet.create();
+    partitions.forEach(partition -> rangeSet.add(partition.toRange()));
+
+    return getTransactions(statuses).filter(fis -> rangeSet.contains(fis.getFateId()));
   }
 
   @Override
