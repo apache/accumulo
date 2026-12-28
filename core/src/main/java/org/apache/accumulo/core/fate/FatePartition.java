@@ -22,6 +22,8 @@ import java.util.UUID;
 
 import org.apache.accumulo.core.manager.thrift.TFatePartition;
 
+import com.google.common.collect.Range;
+
 public record FatePartition(FateId start, FateId end) {
 
   public TFatePartition toThrift() {
@@ -62,13 +64,12 @@ public record FatePartition(FateId start, FateId end) {
     return end.getTxUUID().equals(LAST_UUID);
   }
 
-  public boolean contains(FateId fateId) {
-    if (isEndInclusive()) {
-      return fateId.compareTo(start) >= 0 && fateId.compareTo(end) <= 0;
-    } else {
-      return fateId.compareTo(start) >= 0 && fateId.compareTo(end) < 0;
-    }
+  public Range<FateId> toRange() {
+    return isEndInclusive() ? Range.closed(start, end) : Range.closedOpen(start, end);
+  }
 
+  public boolean contains(FateId fateId) {
+    return toRange().contains(fateId);
   }
 
   public FateInstanceType getType() {

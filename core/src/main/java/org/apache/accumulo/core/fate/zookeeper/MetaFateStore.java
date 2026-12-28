@@ -649,8 +649,9 @@ public class MetaFateStore<T> extends AbstractFateStore<T> {
   @Override
   protected Stream<FateIdStatus> getTransactions(Set<FatePartition> partitions,
       EnumSet<TStatus> statuses) {
+    var ranges = partitions.stream().map(FatePartition::toRange).toList();
     return getTransactions(statuses)
-        .filter(fis -> partitions.stream().anyMatch(p -> p.contains(fis.getFateId())));
+        .filter(fis -> ranges.stream().anyMatch(r -> r.contains(fis.getFateId())));
   }
 
   @Override
