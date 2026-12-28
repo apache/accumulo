@@ -531,6 +531,12 @@ public enum Property {
           maximum value of 60m.
           """.formatted(MANAGER_FATE_USER_CONFIG.getKey(), MANAGER_FATE_META_CONFIG.getKey()),
       "4.0.0"),
+  FATE_CLEANER_USER_THREADS_INTERVAL("fate.cleaner.user.threads.interval", "4h",
+      PropertyType.TIMEDURATION,
+      "The interval at which the user Fate Cleaner background threads will run.", "4.0.0"),
+  FATE_CLEANER_META_THREADS_INTERVAL("fate.cleaner.meta.threads.interval", "4h",
+      PropertyType.TIMEDURATION,
+      "The interval at which the system Fate Cleaner background threads will run.", "4.0.0"),
   MANAGER_STATUS_THREAD_POOL_SIZE("manager.status.threadpool.size", "0", PropertyType.THREAD_COUNT,
       "The number of threads to use when fetching the tablet server status for balancing. Zero "
           + "indicates an unlimited number of threads will be used.",

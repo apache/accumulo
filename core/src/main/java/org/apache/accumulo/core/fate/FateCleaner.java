@@ -105,7 +105,7 @@ public class FateCleaner<T> {
             AgeOffInfo ageOffInfo = readAgeOffInfo(txStore);
             TStatus currStatus = txStore.getStatus();
             if (ageOffInfo == null || currStatus != ageOffInfo.status) {
-              // set or reset the age off info because it does not exists or it exists but is no
+              // set or reset the age off info because it does not exist, or it exists but is no
               // longer valid
               var newAgeOffInfo = new AgeOffInfo(timeSource.steadyTime(), currStatus);
               txStore.setTransactionInfo(Fate.TxInfo.TX_AGEOFF, newAgeOffInfo.toString());
