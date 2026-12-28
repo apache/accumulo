@@ -1362,8 +1362,6 @@ public class Manager extends AbstractServer
    */
   private void startFateMaintenance() {
     try {
-      getConfiguration().getTimeInMillis(Property.MANAGER_FATE_CLEANER_USER_THREADS_INTERVAL);
-
       Predicate<ZooUtil.LockID> isLockHeld =
           lock -> ServiceLock.isLockHeld(getContext().getZooCache(), lock);
 
