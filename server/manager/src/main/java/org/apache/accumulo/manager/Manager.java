@@ -1362,6 +1362,9 @@ public class Manager extends AbstractServer
    */
   private void startFateMaintenance() {
     try {
+      ServerContext context = super.getContext();
+      AccumuloConfiguration aconf = context.getConfiguration();
+
       Predicate<ZooUtil.LockID> isLockHeld =
           lock -> ServiceLock.isLockHeld(getContext().getZooCache(), lock);
 
