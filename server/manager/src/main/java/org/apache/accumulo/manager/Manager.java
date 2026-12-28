@@ -1373,12 +1373,12 @@ public class Manager extends AbstractServer
           managerLock.getLockID(), isLockHeld);
 
       var metaCleaner = new FateCleaner<>(metaStore,
-          getConfiguration().getDuration(Property.MANAGER_FATE_CLEANER_USER_THREADS_INTERVAL),
+          getConfiguration().getDuration(Property.MANAGER_FATE_CLEANER_META_THREADS_INTERVAL),
           this::getSteadyTime);
       ThreadPools.watchCriticalScheduledTask(getContext().getScheduledExecutor()
           .scheduleWithFixedDelay(metaCleaner::ageOff, 10, 4 * 60, MINUTES));
       var userCleaner = new FateCleaner<>(userStore,
-          getConfiguration().getDuration(Property.MANAGER_FATE_CLEANER_META_THREADS_INTERVAL),
+          getConfiguration().getDuration(Property.MANAGER_FATE_CLEANER_USER_THREADS_INTERVAL),
           this::getSteadyTime);
       ThreadPools.watchCriticalScheduledTask(getContext().getScheduledExecutor()
           .scheduleWithFixedDelay(userCleaner::ageOff, 10, 4 * 60, MINUTES));
