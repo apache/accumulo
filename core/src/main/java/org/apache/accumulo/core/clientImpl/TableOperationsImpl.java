@@ -518,7 +518,7 @@ public class TableOperationsImpl extends TableOperationsHelper {
           try {
             var tSplits = existingSplits.entrySet().stream().collect(Collectors.toMap(
                 e -> e.getKey().toThrift(), e -> TabletMergeabilityUtil.toThrift(e.getValue())));
-            return ThriftClientTypes.MANAGER.executeTableCommand(context,
+            return ThriftClientTypes.ASSISTANT_MANAGER.executeTableCommand(context,
                 client -> client.updateTabletMergeability(TraceUtil.traceInfo(), context.rpcCreds(),
                     tableName, tSplits));
           } catch (AccumuloException | AccumuloSecurityException | TableNotFoundException e) {
@@ -1060,7 +1060,7 @@ public class TableOperationsImpl extends TableOperationsHelper {
 
     try {
       // Send to server
-      ThriftClientTypes.MANAGER.executeVoid(context,
+      ThriftClientTypes.ASSISTANT_MANAGER.executeVoid(context,
           client -> client.modifyTableProperties(TraceUtil.traceInfo(), context.rpcCreds(),
               tableName, vProperties));
       for (String property : vProperties.getProperties().keySet()) {
@@ -1128,7 +1128,7 @@ public class TableOperationsImpl extends TableOperationsHelper {
   private void setPropertyNoChecks(final String tableName, final String property,
       final String value)
       throws AccumuloException, AccumuloSecurityException, TableNotFoundException {
-    ThriftClientTypes.MANAGER.executeVoid(context, client -> client
+    ThriftClientTypes.ASSISTANT_MANAGER.executeVoid(context, client -> client
         .setTableProperty(TraceUtil.traceInfo(), context.rpcCreds(), tableName, property, value));
   }
 
@@ -1149,7 +1149,7 @@ public class TableOperationsImpl extends TableOperationsHelper {
 
   private void removePropertyNoChecks(final String tableName, final String property)
       throws AccumuloException, AccumuloSecurityException, TableNotFoundException {
-    ThriftClientTypes.MANAGER.executeVoid(context, client -> client
+    ThriftClientTypes.ASSISTANT_MANAGER.executeVoid(context, client -> client
         .removeTableProperty(TraceUtil.traceInfo(), context.rpcCreds(), tableName, property));
   }
 

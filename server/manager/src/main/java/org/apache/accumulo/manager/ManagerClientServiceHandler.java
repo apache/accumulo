@@ -20,18 +20,14 @@ package org.apache.accumulo.manager;
 
 import static com.google.common.util.concurrent.Uninterruptibles.sleepUninterruptibly;
 import static java.nio.charset.StandardCharsets.UTF_8;
-import static org.apache.accumulo.core.iteratorsImpl.IteratorConfigUtil.checkIteratorPriorityConflicts;
 import static org.apache.accumulo.core.metadata.schema.TabletMetadata.ColumnType.FLUSH_ID;
 import static org.apache.accumulo.core.metadata.schema.TabletMetadata.ColumnType.LOCATION;
 import static org.apache.accumulo.core.metadata.schema.TabletMetadata.ColumnType.LOGS;
 import static org.apache.accumulo.core.metadata.schema.TabletMetadata.ColumnType.PREV_ROW;
 
 import java.nio.ByteBuffer;
-import java.util.ArrayList;
-import java.util.ConcurrentModificationException;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Optional;
 import java.util.Set;
@@ -44,17 +40,13 @@ import org.apache.accumulo.core.client.admin.DelegationTokenConfig;
 import org.apache.accumulo.core.clientImpl.AuthenticationTokenIdentifier;
 import org.apache.accumulo.core.clientImpl.ClientContext;
 import org.apache.accumulo.core.clientImpl.DelegationTokenConfigSerializer;
-import org.apache.accumulo.core.clientImpl.TabletMergeabilityUtil;
 import org.apache.accumulo.core.clientImpl.thrift.SecurityErrorCode;
 import org.apache.accumulo.core.clientImpl.thrift.TInfo;
-import org.apache.accumulo.core.clientImpl.thrift.TVersionedProperties;
 import org.apache.accumulo.core.clientImpl.thrift.TableOperation;
 import org.apache.accumulo.core.clientImpl.thrift.TableOperationExceptionType;
-import org.apache.accumulo.core.clientImpl.thrift.ThriftConcurrentModificationException;
 import org.apache.accumulo.core.clientImpl.thrift.ThriftNotActiveServiceException;
 import org.apache.accumulo.core.clientImpl.thrift.ThriftSecurityException;
 import org.apache.accumulo.core.clientImpl.thrift.ThriftTableOperationException;
-import org.apache.accumulo.core.conf.Property;
 import org.apache.accumulo.core.data.NamespaceId;
 import org.apache.accumulo.core.data.ResourceGroupId;
 import org.apache.accumulo.core.data.TableId;
@@ -72,14 +64,10 @@ import org.apache.accumulo.core.manager.thrift.ManagerClientService;
 import org.apache.accumulo.core.manager.thrift.ManagerGoalState;
 import org.apache.accumulo.core.manager.thrift.ManagerState;
 import org.apache.accumulo.core.manager.thrift.TEvent;
-import org.apache.accumulo.core.manager.thrift.TTabletMergeability;
 import org.apache.accumulo.core.manager.thrift.TabletLoadState;
-import org.apache.accumulo.core.manager.thrift.ThriftPropertyException;
 import org.apache.accumulo.core.metadata.SystemTables;
 import org.apache.accumulo.core.metadata.TServerInstance;
-import org.apache.accumulo.core.metadata.schema.Ample.ConditionalResult.Status;
 import org.apache.accumulo.core.metadata.schema.TabletDeletedException;
-import org.apache.accumulo.core.metadata.schema.TabletMergeabilityMetadata;
 import org.apache.accumulo.core.metadata.schema.TabletMetadata;
 import org.apache.accumulo.core.metadata.schema.TabletsMetadata;
 import org.apache.accumulo.core.securityImpl.thrift.TCredentials;
@@ -90,23 +78,14 @@ import org.apache.accumulo.manager.tableOps.FateEnv;
 import org.apache.accumulo.manager.tserverOps.BeginTserverShutdown;
 import org.apache.accumulo.server.ServerContext;
 import org.apache.accumulo.server.client.ClientServiceHandler;
-import org.apache.accumulo.server.conf.store.NamespacePropKey;
-import org.apache.accumulo.server.conf.store.ResourceGroupPropKey;
-import org.apache.accumulo.server.conf.store.TablePropKey;
 import org.apache.accumulo.server.manager.LiveTServerSet.TServerConnection;
 import org.apache.accumulo.server.security.AuditedSecurityOperation;
 import org.apache.accumulo.server.security.delegation.AuthenticationTokenSecretManager;
-import org.apache.accumulo.server.util.PropUtil;
-import org.apache.accumulo.server.util.SystemPropUtil;
 import org.apache.hadoop.io.Text;
 import org.apache.hadoop.security.token.Token;
 import org.apache.thrift.TException;
-import org.apache.zookeeper.KeeperException;
 import org.apache.zookeeper.KeeperException.NoNodeException;
 import org.slf4j.Logger;
-
-import com.google.common.base.Preconditions;
-import com.google.common.collect.Lists;
 
 public class ManagerClientServiceHandler implements ManagerClientService.Iface {
 
@@ -125,7 +104,7 @@ public class ManagerClientServiceHandler implements ManagerClientService.Iface {
   public long initiateFlush(TInfo tinfo, TCredentials c, String tableIdStr)
       throws ThriftSecurityException, ThriftTableOperationException {
     TableId tableId = TableId.of(tableIdStr);
-    NamespaceId namespaceId = getNamespaceIdFromTableId(TableOperation.FLUSH, tableId);
+    NamespaceId namespaceId = getNamespaceIdFromTableId(context, TableOperation.FLUSH, tableId);
     if (!security.canFlush(c, tableId, namespaceId)) {
       throw new ThriftSecurityException(c.getPrincipal(), SecurityErrorCode.PERMISSION_DENIED);
     }
@@ -155,7 +134,7 @@ public class ManagerClientServiceHandler implements ManagerClientService.Iface {
       ByteBuffer endRowBB, long flushID, long maxLoops)
       throws ThriftSecurityException, ThriftTableOperationException {
     TableId tableId = TableId.of(tableIdStr);
-    NamespaceId namespaceId = getNamespaceIdFromTableId(TableOperation.FLUSH, tableId);
+    NamespaceId namespaceId = getNamespaceIdFromTableId(context, TableOperation.FLUSH, tableId);
     if (!security.canFlush(c, tableId, namespaceId)) {
       throw new ThriftSecurityException(c.getPrincipal(), SecurityErrorCode.PERMISSION_DENIED);
     }
@@ -234,8 +213,8 @@ public class ManagerClientServiceHandler implements ManagerClientService.Iface {
 
   }
 
-  private NamespaceId getNamespaceIdFromTableId(TableOperation tableOp, TableId tableId)
-      throws ThriftTableOperationException {
+  static NamespaceId getNamespaceIdFromTableId(ServerContext context, TableOperation tableOp,
+      TableId tableId) throws ThriftTableOperationException {
     NamespaceId namespaceId;
     try {
       namespaceId = context.getNamespaceId(tableId);
@@ -244,56 +223,6 @@ public class ManagerClientServiceHandler implements ManagerClientService.Iface {
           TableOperationExceptionType.NOTFOUND, e.getMessage());
     }
     return namespaceId;
-  }
-
-  @Override
-  public void removeTableProperty(TInfo info, TCredentials credentials, String tableName,
-      String property)
-      throws ThriftSecurityException, ThriftTableOperationException, ThriftPropertyException {
-    alterTableProperty(credentials, tableName, property, null, TableOperation.REMOVE_PROPERTY);
-  }
-
-  @Override
-  public void setTableProperty(TInfo info, TCredentials credentials, String tableName,
-      String property, String value)
-      throws ThriftSecurityException, ThriftTableOperationException, ThriftPropertyException {
-    alterTableProperty(credentials, tableName, property, value, TableOperation.SET_PROPERTY);
-  }
-
-  @Override
-  public void modifyTableProperties(TInfo tinfo, TCredentials credentials, String tableName,
-      TVersionedProperties properties)
-      throws ThriftSecurityException, ThriftTableOperationException,
-      ThriftConcurrentModificationException, ThriftPropertyException {
-    final TableId tableId =
-        ClientServiceHandler.checkTableId(context, tableName, TableOperation.SET_PROPERTY);
-    NamespaceId namespaceId = getNamespaceIdFromTableId(TableOperation.SET_PROPERTY, tableId);
-    if (!security.canAlterTable(credentials, tableId, namespaceId)) {
-      throw new ThriftSecurityException(credentials.getPrincipal(),
-          SecurityErrorCode.PERMISSION_DENIED);
-    }
-
-    try {
-      checkIteratorPriorityConflicts("table:" + tableName + " tableId:" + tableId,
-          properties.getProperties(), context.getNamespaceConfiguration(namespaceId)
-              .getAllPropertiesWithPrefix(Property.TABLE_ITERATOR_PREFIX));
-      PropUtil.replaceProperties(context, TablePropKey.of(tableId), properties.getVersion(),
-          properties.getProperties());
-    } catch (ConcurrentModificationException cme) {
-      log.warn("Error modifying table properties, properties have changed", cme);
-      throw new ThriftConcurrentModificationException(cme.getMessage());
-    } catch (IllegalStateException ex) {
-      log.warn("Error modifying table properties: tableId: {}", tableId.canonical());
-      // race condition... table no longer exists? This call will throw an exception if the table
-      // was deleted:
-      ClientServiceHandler.checkTableId(context, tableName, TableOperation.SET_PROPERTY);
-      throw new ThriftTableOperationException(tableId.canonical(), tableName,
-          TableOperation.SET_PROPERTY, TableOperationExceptionType.OTHER,
-          "Error modifying table properties: tableId: " + tableId.canonical());
-    } catch (IllegalArgumentException iae) {
-      throw new ThriftPropertyException("Modify properties", "failed", iae.getMessage());
-    }
-
   }
 
   @Override
@@ -411,298 +340,8 @@ public class ManagerClientServiceHandler implements ManagerClientService.Iface {
   }
 
   @Override
-  public void removeSystemProperty(TInfo info, TCredentials c, String property)
-      throws ThriftSecurityException {
-    if (!security.canPerformSystemActions(c)) {
-      throw new ThriftSecurityException(c.getPrincipal(), SecurityErrorCode.PERMISSION_DENIED);
-    }
-
-    try {
-      SystemPropUtil.removeSystemProperty(context, property);
-    } catch (Exception e) {
-      Manager.log.error("Problem removing config property in zookeeper", e);
-      throw new RuntimeException(e.getMessage());
-    }
-  }
-
-  @Override
-  public void setSystemProperty(TInfo info, TCredentials c, String property, String value)
-      throws TException {
-    if (!security.canPerformSystemActions(c)) {
-      throw new ThriftSecurityException(c.getPrincipal(), SecurityErrorCode.PERMISSION_DENIED);
-    }
-
-    try {
-      SystemPropUtil.setSystemProperty(context, property, value);
-    } catch (IllegalArgumentException iae) {
-      Manager.log.error("Problem setting invalid property", iae);
-      throw new ThriftPropertyException(property, value,
-          "Property is invalid. message: " + iae.getMessage());
-    } catch (Exception e) {
-      Manager.log.error("Problem setting config property in zookeeper", e);
-      throw new TException(e.getMessage());
-    }
-  }
-
-  @Override
-  public void modifySystemProperties(TInfo info, TCredentials c, TVersionedProperties properties)
-      throws TException {
-    if (!security.canPerformSystemActions(c)) {
-      throw new ThriftSecurityException(c.getPrincipal(), SecurityErrorCode.PERMISSION_DENIED);
-    }
-
-    try {
-      SystemPropUtil.modifyProperties(context, properties.getVersion(), properties.getProperties());
-    } catch (IllegalArgumentException iae) {
-      Manager.log.error("Problem setting invalid property", iae);
-      throw new ThriftPropertyException("Modify properties", "failed", iae.getMessage());
-    } catch (ConcurrentModificationException cme) {
-      log.warn("Error modifying system properties, properties have changed", cme);
-      throw new ThriftConcurrentModificationException(cme.getMessage());
-    } catch (Exception e) {
-      Manager.log.error("Problem setting config property in zookeeper", e);
-      throw new TException(e.getMessage());
-    }
-  }
-
-  @Override
-  public void createResourceGroupNode(TInfo tinfo, TCredentials c, String resourceGroup)
-      throws ThriftSecurityException, ThriftNotActiveServiceException, TException {
-
-    if (!security.canPerformSystemActions(c)) {
-      throw new ThriftSecurityException(c.getPrincipal(), SecurityErrorCode.PERMISSION_DENIED);
-    }
-
-    try {
-      Preconditions.checkArgument(resourceGroup != null && !resourceGroup.isBlank(),
-          "Supplied resource group name is null or empty");
-      final ResourceGroupId rgid = ResourceGroupId.of(resourceGroup);
-      final ResourceGroupPropKey key = ResourceGroupPropKey.of(rgid);
-      key.createZNode(context.getZooSession().asReaderWriter());
-    } catch (KeeperException | InterruptedException e) {
-      if (e instanceof InterruptedException) {
-        Thread.currentThread().interrupt();
-      }
-      Manager.log.error("Problem creating resource group config node in zookeeper", e);
-      throw new TException(e.getMessage());
-    }
-
-  }
-
-  @Override
-  public void removeResourceGroupNode(TInfo tinfo, TCredentials c, String resourceGroup)
-      throws ThriftSecurityException, ThriftNotActiveServiceException, TException {
-
-    if (!security.canPerformSystemActions(c)) {
-      throw new ThriftSecurityException(c.getPrincipal(), SecurityErrorCode.PERMISSION_DENIED);
-    }
-
-    final ResourceGroupId rgid = ClientServiceHandler.checkResourceGroupId(context, resourceGroup);
-    try {
-      if (rgid.equals(ResourceGroupId.DEFAULT)) {
-        throw new IllegalArgumentException(
-            "Cannot remove default resource group configuration node");
-      }
-      final ResourceGroupPropKey key = ResourceGroupPropKey.of(rgid);
-      key.removeZNode(context.getZooSession());
-    } catch (Exception e) {
-      Manager.log.error("Problem removing resource group config node in zookeeper", e);
-      throw new TException(e.getMessage());
-    }
-
-  }
-
-  @Override
-  public void removeResourceGroupProperty(TInfo info, TCredentials c, String resourceGroup,
-      String property) throws TException {
-    if (!security.canPerformSystemActions(c)) {
-      throw new ThriftSecurityException(c.getPrincipal(), SecurityErrorCode.PERMISSION_DENIED);
-    }
-    ResourceGroupId rgid = ClientServiceHandler.checkResourceGroupId(context, resourceGroup);
-    try {
-      PropUtil.removeProperties(context, ResourceGroupPropKey.of(rgid), List.of(property));
-    } catch (Exception e) {
-      Manager.log.error("Problem removing config property in zookeeper", e);
-      throw new TException(e.getMessage());
-    }
-  }
-
-  @Override
-  public void setResourceGroupProperty(TInfo info, TCredentials c, String resourceGroup,
-      String property, String value) throws TException {
-    if (!security.canPerformSystemActions(c)) {
-      throw new ThriftSecurityException(c.getPrincipal(), SecurityErrorCode.PERMISSION_DENIED);
-    }
-
-    final ResourceGroupId rgid = ClientServiceHandler.checkResourceGroupId(context, resourceGroup);
-    try {
-      PropUtil.setProperties(context, ResourceGroupPropKey.of(rgid), Map.of(property, value));
-    } catch (IllegalArgumentException iae) {
-      Manager.log.error("Problem setting invalid property", iae);
-      throw new ThriftPropertyException(property, value,
-          "Property is invalid. message: " + iae.getMessage());
-    } catch (Exception e) {
-      Manager.log.error("Problem setting config property in zookeeper", e);
-      throw new TException(e.getMessage());
-    }
-  }
-
-  @Override
-  public void modifyResourceGroupProperties(TInfo info, TCredentials c, String resourceGroup,
-      TVersionedProperties properties) throws TException {
-    if (!security.canPerformSystemActions(c)) {
-      throw new ThriftSecurityException(c.getPrincipal(), SecurityErrorCode.PERMISSION_DENIED);
-    }
-    ResourceGroupId rgid = ClientServiceHandler.checkResourceGroupId(context, resourceGroup);
-    try {
-      PropUtil.replaceProperties(context, ResourceGroupPropKey.of(rgid), properties.getVersion(),
-          properties.getProperties());
-    } catch (IllegalArgumentException iae) {
-      Manager.log.error("Problem setting invalid property", iae);
-      throw new ThriftPropertyException("Modify properties", "failed", iae.getMessage());
-    } catch (ConcurrentModificationException cme) {
-      log.warn("Error modifying resource group properties, properties have changed", cme);
-      throw new ThriftConcurrentModificationException(cme.getMessage());
-    } catch (Exception e) {
-      Manager.log.error("Problem setting config property in zookeeper", e);
-      throw new TException(e.getMessage());
-    }
-  }
-
-  @Override
-  public void setNamespaceProperty(TInfo tinfo, TCredentials credentials, String ns,
-      String property, String value)
-      throws ThriftSecurityException, ThriftTableOperationException, ThriftPropertyException {
-    alterNamespaceProperty(credentials, ns, property, value, TableOperation.SET_PROPERTY);
-  }
-
-  @Override
-  public void modifyNamespaceProperties(TInfo tinfo, TCredentials credentials, String ns,
-      TVersionedProperties properties) throws TException {
-    final NamespaceId namespaceId =
-        ClientServiceHandler.checkNamespaceId(context, ns, TableOperation.SET_PROPERTY);
-    if (!security.canAlterNamespace(credentials, namespaceId)) {
-      throw new ThriftSecurityException(credentials.getPrincipal(),
-          SecurityErrorCode.PERMISSION_DENIED);
-    }
-
-    try {
-      checkIteratorPriorityConflicts("namespace:" + ns + " namespaceId:" + namespaceId,
-          properties.getProperties(),
-          context.getConfiguration().getAllPropertiesWithPrefix(Property.TABLE_ITERATOR_PREFIX));
-      PropUtil.replaceProperties(context, NamespacePropKey.of(namespaceId), properties.getVersion(),
-          properties.getProperties());
-    } catch (ConcurrentModificationException cme) {
-      log.warn("Error modifying namespace properties, properties have changed", cme);
-      throw new ThriftConcurrentModificationException(cme.getMessage());
-    } catch (IllegalStateException ex) {
-      // race condition on delete... namespace no longer exists? An undelying ZooKeeper.NoNode
-      // exception will be thrown an exception if the namespace was deleted:
-      ClientServiceHandler.checkNamespaceId(context, ns, TableOperation.SET_PROPERTY);
-      log.warn("Error modifying namespace properties", ex);
-      throw new ThriftTableOperationException(namespaceId.canonical(), ns,
-          TableOperation.SET_PROPERTY, TableOperationExceptionType.OTHER,
-          "Error modifying namespace properties");
-    } catch (IllegalArgumentException iae) {
-      throw new ThriftPropertyException("Modify properties", "failed", iae.getMessage());
-    }
-  }
-
-  @Override
-  public void removeNamespaceProperty(TInfo tinfo, TCredentials credentials, String ns,
-      String property)
-      throws ThriftSecurityException, ThriftTableOperationException, ThriftPropertyException {
-    alterNamespaceProperty(credentials, ns, property, null, TableOperation.REMOVE_PROPERTY);
-  }
-
-  private void alterNamespaceProperty(TCredentials c, String namespace, String property,
-      String value, TableOperation op)
-      throws ThriftSecurityException, ThriftTableOperationException, ThriftPropertyException {
-
-    NamespaceId namespaceId = ClientServiceHandler.checkNamespaceId(context, namespace, op);
-
-    if (!security.canAlterNamespace(c, namespaceId)) {
-      throw new ThriftSecurityException(c.getPrincipal(), SecurityErrorCode.PERMISSION_DENIED);
-    }
-
-    try {
-      if (value == null) {
-        PropUtil.removeProperties(context, NamespacePropKey.of(namespaceId), List.of(property));
-      } else {
-        checkIteratorPriorityConflicts("namespace:" + namespace + " namespaceId:" + namespaceId,
-            Map.of(property, value), context.getNamespaceConfiguration(namespaceId)
-                .getAllPropertiesWithPrefix(Property.TABLE_ITERATOR_PREFIX));
-        PropUtil.setProperties(context, NamespacePropKey.of(namespaceId), Map.of(property, value));
-      }
-    } catch (IllegalStateException ex) {
-      // race condition on delete... namespace no longer exists? An undelying ZooKeeper.NoNode
-      // exception will be thrown an exception if the namespace was deleted:
-      ClientServiceHandler.checkNamespaceId(context, namespace, op);
-      log.info("Error altering namespace property", ex);
-      throw new ThriftTableOperationException(namespaceId.canonical(), namespace, op,
-          TableOperationExceptionType.OTHER, "Problem altering namespace property");
-    } catch (IllegalArgumentException iae) {
-      throw new ThriftPropertyException(property, value, iae.getMessage());
-    }
-  }
-
-  private void alterTableProperty(TCredentials c, String tableName, String property, String value,
-      TableOperation op)
-      throws ThriftSecurityException, ThriftTableOperationException, ThriftPropertyException {
-    final TableId tableId = ClientServiceHandler.checkTableId(context, tableName, op);
-    NamespaceId namespaceId = getNamespaceIdFromTableId(op, tableId);
-    if (!security.canAlterTable(c, tableId, namespaceId)) {
-      throw new ThriftSecurityException(c.getPrincipal(), SecurityErrorCode.PERMISSION_DENIED);
-    }
-
-    try {
-      if (op == TableOperation.REMOVE_PROPERTY) {
-        PropUtil.removeProperties(context, TablePropKey.of(tableId), List.of(property));
-      } else if (op == TableOperation.SET_PROPERTY) {
-        if (value == null || value.isEmpty()) {
-          value = "";
-        }
-        checkIteratorPriorityConflicts("table:" + tableName + "tableId:" + tableId,
-            Map.of(property, value), context.getTableConfiguration(tableId)
-                .getAllPropertiesWithPrefix(Property.TABLE_ITERATOR_PREFIX));
-        PropUtil.setProperties(context, TablePropKey.of(tableId), Map.of(property, value));
-      } else {
-        throw new UnsupportedOperationException("table operation:" + op.name());
-      }
-    } catch (IllegalStateException ex) {
-      log.warn("Invalid table property, tried to {}: tableId: {} to: {}={}", op.name(),
-          tableId.canonical(), property, value, ex);
-      // race condition... table no longer exists? This call will throw an exception if the table
-      // was deleted:
-      ClientServiceHandler.checkTableId(context, tableName, op);
-      throw new ThriftTableOperationException(tableId.canonical(), tableName, op,
-          TableOperationExceptionType.OTHER, "Invalid table property, tried to set: tableId: "
-              + tableId.canonical() + " to: " + property + "=" + value);
-    } catch (IllegalArgumentException iae) {
-      throw new ThriftPropertyException(property, value, iae.getMessage());
-    }
-  }
-
-  @Override
   public void waitForBalance(TInfo tinfo) {
     manager.getBalanceManager().waitForBalance();
-  }
-
-  @Override
-  public List<String> getActiveTservers(TInfo tinfo, TCredentials credentials)
-      throws ThriftSecurityException {
-    if (!security.canPerformSystemActions(credentials)) {
-      throw new ThriftSecurityException(credentials.getPrincipal(),
-          SecurityErrorCode.PERMISSION_DENIED);
-    }
-
-    Set<TServerInstance> tserverInstances = manager.onlineTabletServers();
-    List<String> servers = new ArrayList<>(tserverInstances.size());
-    for (TServerInstance tserverInstance : tserverInstances) {
-      servers.add(tserverInstance.getHostPort());
-    }
-
-    return servers;
   }
 
   @Override
@@ -742,63 +381,6 @@ public class ManagerClientServiceHandler implements ManagerClientService.Iface {
   }
 
   @Override
-  public void requestTabletHosting(TInfo tinfo, TCredentials credentials, String tableIdStr,
-      List<TKeyExtent> extents) throws ThriftSecurityException, ThriftTableOperationException {
-
-    final TableId tableId = TableId.of(tableIdStr);
-    NamespaceId namespaceId = getNamespaceIdFromTableId(null, tableId);
-    if (!security.canScan(credentials, tableId, namespaceId)) {
-      throw new ThriftSecurityException(credentials.getPrincipal(),
-          SecurityErrorCode.PERMISSION_DENIED);
-    }
-
-    mustBeOnline(manager.getContext(), tableId);
-
-    manager.hostOndemand(Lists.transform(extents, KeyExtent::fromThrift));
-  }
-
-  @Override
-  public List<TKeyExtent> updateTabletMergeability(TInfo tinfo, TCredentials credentials,
-      String tableName, Map<TKeyExtent,TTabletMergeability> splits)
-      throws ThriftTableOperationException, ThriftSecurityException {
-
-    final TableId tableId = getTableId(context, tableName);
-    NamespaceId namespaceId = getNamespaceIdFromTableId(null, tableId);
-
-    if (!security.canSplitTablet(credentials, tableId, namespaceId)) {
-      throw new ThriftSecurityException(credentials.getPrincipal(),
-          SecurityErrorCode.PERMISSION_DENIED);
-    }
-
-    try (var tabletsMutator = context.getAmple().conditionallyMutateTablets()) {
-      for (Entry<TKeyExtent,TTabletMergeability> split : splits.entrySet()) {
-        var currentTime = manager.getSteadyTime();
-        var extent = KeyExtent.fromThrift(split.getKey());
-        var tabletMergeability = TabletMergeabilityUtil.fromThrift(split.getValue());
-
-        // Update the TabletMergeabilty metadata with the current manager time as
-        // long as there is no existing operation set
-        var updatedTm = TabletMergeabilityMetadata.toMetadata(tabletMergeability, currentTime);
-        tabletsMutator.mutateTablet(extent).requireAbsentOperation()
-            .putTabletMergeability(updatedTm)
-            .submit(tm -> updatedTm.equals(tm.getTabletMergeability()),
-                () -> "update TabletMergeability for " + extent + " to " + updatedTm);
-      }
-
-      var results = tabletsMutator.process();
-      List<TKeyExtent> updated = new ArrayList<>(results.size());
-      results.forEach((key, result) -> {
-        if (result.getStatus() == Status.ACCEPTED) {
-          updated.add(result.getExtent().toThrift());
-        } else {
-          log.debug("Unable to update TableMergeabilty: {}", result.getExtent());
-        }
-      });
-      return updated;
-    }
-  }
-
-  @Override
   public long getManagerTimeNanos(TInfo tinfo, TCredentials credentials)
       throws ThriftSecurityException {
     security.authenticateUser(credentials, credentials);
@@ -817,7 +399,7 @@ public class ManagerClientServiceHandler implements ManagerClientService.Iface {
         .peek(event -> log.trace("remote event : {}", event)).iterator());
   }
 
-  protected TableId getTableId(ClientContext context, String tableName)
+  static TableId getTableId(ClientContext context, String tableName)
       throws ThriftTableOperationException {
     return ClientServiceHandler.checkTableId(context, tableName, null);
   }

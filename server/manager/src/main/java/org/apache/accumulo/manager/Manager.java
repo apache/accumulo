@@ -573,20 +573,6 @@ public class Manager extends AbstractServer
     return upgradeCoordinator.getStatus();
   }
 
-  public CompactionCoordinator getCompactionCoordinator() {
-    return compactionCoordinator;
-  }
-
-  public void hostOndemand(List<KeyExtent> extents) {
-    extents.forEach(e -> Preconditions.checkArgument(DataLevel.of(e.tableId()) == DataLevel.USER));
-
-    for (var watcher : watchers) {
-      if (watcher.getLevel() == DataLevel.USER) {
-        watcher.hostOndemand(extents);
-      }
-    }
-  }
-
   private class ScanServerZKCleaner implements Runnable {
 
     @Override
@@ -950,9 +936,12 @@ public class Manager extends AbstractServer
 
     // This is not wrapped w/ HighlyAvailableServiceWrapper because it can be run by any manager.
     FateWorker fateWorker = new FateWorker(context, tserverSet, this::createFateInstance);
+    AssistantManagerServiceHandler assistantService =
+        new AssistantManagerServiceHandler(context, fateWorker.getEventPublisher());
 
     var processor = ThriftProcessorTypes.getManagerTProcessor(this, fateServiceHandler,
-        compactionCoordinator.getThriftService(), managerClientHandler, fateWorker, getContext());
+        compactionCoordinator.getThriftService(), managerClientHandler, fateWorker,
+        assistantService, getContext());
     try {
       updateThriftServer(() -> {
         return TServerUtils.createThriftServer(context, getBindAddress(),

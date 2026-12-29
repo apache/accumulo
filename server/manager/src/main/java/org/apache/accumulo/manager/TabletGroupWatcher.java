@@ -49,7 +49,6 @@ import java.util.Set;
 import java.util.SortedMap;
 import java.util.SortedSet;
 import java.util.TreeMap;
-import java.util.concurrent.ConcurrentSkipListSet;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -59,7 +58,6 @@ import java.util.stream.Stream;
 
 import org.apache.accumulo.core.client.Scanner;
 import org.apache.accumulo.core.client.TableNotFoundException;
-import org.apache.accumulo.core.client.admin.TabletAvailability;
 import org.apache.accumulo.core.conf.Property;
 import org.apache.accumulo.core.data.Key;
 import org.apache.accumulo.core.data.Range;
@@ -413,52 +411,6 @@ abstract class TabletGroupWatcher extends AccumuloDaemonThread {
     }
 
     return true;
-  }
-
-  private final Set<KeyExtent> hostingRequestInProgress = new ConcurrentSkipListSet<>();
-
-  public void hostOndemand(Collection<KeyExtent> extents) {
-    // This is only expected to be called for the user level
-    Preconditions.checkState(getLevel() == Ample.DataLevel.USER);
-
-    final List<KeyExtent> inProgress = new ArrayList<>();
-    extents.forEach(ke -> {
-      if (hostingRequestInProgress.add(ke)) {
-        LOG.info("Tablet hosting requested for: {} ", ke);
-        inProgress.add(ke);
-      } else {
-        LOG.trace("Ignoring hosting request because another thread is currently processing it {}",
-            ke);
-      }
-    });
-    // Do not add any code here, it may interfere with the finally block removing extents from
-    // hostingRequestInProgress
-    try (var mutator = manager.getContext().getAmple().conditionallyMutateTablets()) {
-      inProgress.forEach(ke -> mutator.mutateTablet(ke).requireAbsentOperation()
-          .requireTabletAvailability(TabletAvailability.ONDEMAND).requireAbsentLocation()
-          .setHostingRequested()
-          .submit(TabletMetadata::getHostingRequested, () -> "host ondemand"));
-
-      List<Range> ranges = new ArrayList<>();
-
-      mutator.process().forEach((extent, result) -> {
-        if (result.getStatus() == Ample.ConditionalResult.Status.ACCEPTED) {
-          // cache this success for a bit
-          ranges.add(extent.toMetaRange());
-        } else {
-          if (LOG.isTraceEnabled()) {
-            // only read the metadata if the logging is enabled
-            LOG.trace("Failed to set hosting request {}", result.readMetadata());
-          }
-        }
-      });
-
-      if (!ranges.isEmpty()) {
-        processRanges(ranges);
-      }
-    } finally {
-      inProgress.forEach(hostingRequestInProgress::remove);
-    }
   }
 
   private TabletManagementParameters

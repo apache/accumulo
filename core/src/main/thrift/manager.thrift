@@ -206,33 +206,7 @@ service FateService {
 
 }
 
-service ManagerClientService {
-
-  // table management methods
-  i64 initiateFlush(
-    1:client.TInfo tinfo
-    2:security.TCredentials credentials
-    3:string tableName
-  ) throws (
-    1:client.ThriftSecurityException sec
-    2:client.ThriftTableOperationException tope
-    3:client.ThriftNotActiveServiceException tnase
-  )
-
-  void waitForFlush(
-    1:client.TInfo tinfo
-    2:security.TCredentials credentials
-    3:string tableName
-    4:binary startRow
-    5:binary endRow
-    6:i64 flushID
-    7:i64 maxLoops
-  ) throws (
-    1:client.ThriftSecurityException sec
-    2:client.ThriftTableOperationException tope
-    3:client.ThriftNotActiveServiceException tnase
-  )
-
+service AssistantManagerService {
   void setTableProperty(
     1:client.TInfo tinfo
     2:security.TCredentials credentials
@@ -305,45 +279,6 @@ service ManagerClientService {
     1:client.ThriftSecurityException sec
     2:client.ThriftTableOperationException tope
     3:client.ThriftNotActiveServiceException tnase
-  )
-
-  // system management methods
-  void setManagerGoalState(
-    1:client.TInfo tinfo
-    2:security.TCredentials credentials
-    3:ManagerGoalState state
-  ) throws (
-    1:client.ThriftSecurityException sec
-    2:client.ThriftNotActiveServiceException tnase
-  )
-
-  void shutdown(
-    1:client.TInfo tinfo
-    2:security.TCredentials credentials
-    3:bool stopTabletServers
-  ) throws (
-    1:client.ThriftSecurityException sec
-    2:client.ThriftNotActiveServiceException tnase
-  )
-
-  void shutdownTabletServer(
-    1:client.TInfo tinfo
-    2:security.TCredentials credentials
-    3:string tabletServer
-    4:bool force
-  ) throws (
-    1:client.ThriftSecurityException sec
-    2:client.ThriftNotActiveServiceException tnase
-  )
-
-  void tabletServerStopping(
-    1:client.TInfo tinfo
-    2:security.TCredentials credentials
-    3:string tabletServer
-    4:string resourceGroup
-  ) throws (
-    1:client.ThriftSecurityException sec
-    2:client.ThriftNotActiveServiceException tnase
   )
 
   void setSystemProperty(
@@ -433,38 +368,6 @@ service ManagerClientService {
     3:client.ThriftResourceGroupNotExistsException rgne
   )
 
-  void waitForBalance(
-    1:client.TInfo tinfo
-  ) throws (
-    1:client.ThriftNotActiveServiceException tnase
-  )
-
-  oneway void reportTabletStatus(
-    1:client.TInfo tinfo
-    2:security.TCredentials credentials
-    3:string serverName
-    4:TabletLoadState status
-    5:data.TKeyExtent tablet
-  )
-
-  list<string> getActiveTservers(
-    1:client.TInfo tinfo
-    2:security.TCredentials credentials
-  ) throws (
-    1:client.ThriftSecurityException sec
-    2:client.ThriftNotActiveServiceException tnase
-  )
-
-  // Delegation token request
-  security.TDelegationToken getDelegationToken(
-    1:client.TInfo tinfo
-    2:security.TCredentials credentials
-    3:security.TDelegationTokenConfig cfg
-  ) throws (
-    1:client.ThriftSecurityException sec
-    2:client.ThriftNotActiveServiceException tnase
-  )
-
   void requestTabletHosting(
     1:client.TInfo tinfo
     2:security.TCredentials credentials
@@ -486,6 +389,99 @@ service ManagerClientService {
     2:client.ThriftTableOperationException toe
     3:client.ThriftNotActiveServiceException tnase
   )
+}
+
+// primary manager client service
+service ManagerClientService {
+
+  // table management methods
+  i64 initiateFlush(
+    1:client.TInfo tinfo
+    2:security.TCredentials credentials
+    3:string tableName
+  ) throws (
+    1:client.ThriftSecurityException sec
+    2:client.ThriftTableOperationException tope
+    3:client.ThriftNotActiveServiceException tnase
+  )
+
+  void waitForFlush(
+    1:client.TInfo tinfo
+    2:security.TCredentials credentials
+    3:string tableName
+    4:binary startRow
+    5:binary endRow
+    6:i64 flushID
+    7:i64 maxLoops
+  ) throws (
+    1:client.ThriftSecurityException sec
+    2:client.ThriftTableOperationException tope
+    3:client.ThriftNotActiveServiceException tnase
+  )
+
+  // system management methods
+  void setManagerGoalState(
+    1:client.TInfo tinfo
+    2:security.TCredentials credentials
+    3:ManagerGoalState state
+  ) throws (
+    1:client.ThriftSecurityException sec
+    2:client.ThriftNotActiveServiceException tnase
+  )
+
+  void shutdown(
+    1:client.TInfo tinfo
+    2:security.TCredentials credentials
+    3:bool stopTabletServers
+  ) throws (
+    1:client.ThriftSecurityException sec
+    2:client.ThriftNotActiveServiceException tnase
+  )
+
+  void shutdownTabletServer(
+    1:client.TInfo tinfo
+    2:security.TCredentials credentials
+    3:string tabletServer
+    4:bool force
+  ) throws (
+    1:client.ThriftSecurityException sec
+    2:client.ThriftNotActiveServiceException tnase
+  )
+
+  void tabletServerStopping(
+    1:client.TInfo tinfo
+    2:security.TCredentials credentials
+    3:string tabletServer
+    4:string resourceGroup
+  ) throws (
+    1:client.ThriftSecurityException sec
+    2:client.ThriftNotActiveServiceException tnase
+  )
+
+  void waitForBalance(
+    1:client.TInfo tinfo
+  ) throws (
+    1:client.ThriftNotActiveServiceException tnase
+  )
+
+  oneway void reportTabletStatus(
+    1:client.TInfo tinfo
+    2:security.TCredentials credentials
+    3:string serverName
+    4:TabletLoadState status
+    5:data.TKeyExtent tablet
+  )
+
+
+  // Delegation token request
+  security.TDelegationToken getDelegationToken(
+    1:client.TInfo tinfo
+    2:security.TCredentials credentials
+    3:security.TDelegationTokenConfig cfg
+  ) throws (
+    1:client.ThriftSecurityException sec
+    2:client.ThriftNotActiveServiceException tnase
+  )
 
   i64 getManagerTimeNanos(
     1:client.TInfo tinfo
@@ -503,7 +499,6 @@ service ManagerClientService {
     1:client.ThriftSecurityException sec
     2:client.ThriftNotActiveServiceException tnase
   )
-
 }
 
 struct TFatePartitions {

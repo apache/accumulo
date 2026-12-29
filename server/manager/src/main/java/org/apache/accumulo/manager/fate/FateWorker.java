@@ -47,6 +47,7 @@ import org.apache.accumulo.core.manager.thrift.TFatePartitions;
 import org.apache.accumulo.core.metadata.SystemTables;
 import org.apache.accumulo.core.metrics.MetricsProducer;
 import org.apache.accumulo.core.securityImpl.thrift.TCredentials;
+import org.apache.accumulo.manager.EventPublisher;
 import org.apache.accumulo.manager.metrics.fate.FateExecutorMetricsProducer;
 import org.apache.accumulo.manager.tableOps.FateEnv;
 import org.apache.accumulo.manager.upgrade.UpgradeCheck;
@@ -69,6 +70,7 @@ public class FateWorker implements FateWorkerService.Iface {
   private final FateFactory fateFactory;
   private final Map<FateInstanceType,Fate<FateEnv>> fates = new ConcurrentHashMap<>();
   private final UpgradeCheck upgradeCheck;
+  private final FateWorkerEnv fateWorkerEnv;
 
   public interface FateFactory {
     Fate<FateEnv> create(FateEnv env, FateStore<FateEnv> store, ServerContext context);
@@ -80,10 +82,15 @@ public class FateWorker implements FateWorkerService.Iface {
     this.liveTserverSet = liveTServerSet;
     this.fateFactory = fateFactory;
     this.upgradeCheck = new UpgradeCheck(ctx);
+    this.fateWorkerEnv = new FateWorkerEnv(context, liveTserverSet);
+  }
+
+  public EventPublisher getEventPublisher() {
+    return fateWorkerEnv.getEventPublisher();
   }
 
   public synchronized void setLock(ServiceLock lock) {
-    FateWorkerEnv fateWorkerEnv = new FateWorkerEnv(context, lock, liveTserverSet);
+    fateWorkerEnv.setLock(lock);
     Predicate<ZooUtil.LockID> isLockHeld = l -> ServiceLock.isLockHeld(context.getZooCache(), l);
     try {
       MetaFateStore<FateEnv> metaStore =

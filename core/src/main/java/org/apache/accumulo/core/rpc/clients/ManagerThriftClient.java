@@ -18,27 +18,12 @@
  */
 package org.apache.accumulo.core.rpc.clients;
 
-import static com.google.common.util.concurrent.Uninterruptibles.sleepUninterruptibly;
-import static java.util.concurrent.TimeUnit.MILLISECONDS;
-
-import java.util.ConcurrentModificationException;
-
-import org.apache.accumulo.core.client.AccumuloException;
-import org.apache.accumulo.core.client.AccumuloSecurityException;
-import org.apache.accumulo.core.client.NamespaceNotFoundException;
-import org.apache.accumulo.core.client.TableNotFoundException;
 import org.apache.accumulo.core.clientImpl.ClientContext;
-import org.apache.accumulo.core.clientImpl.thrift.ThriftConcurrentModificationException;
-import org.apache.accumulo.core.clientImpl.thrift.ThriftNotActiveServiceException;
-import org.apache.accumulo.core.clientImpl.thrift.ThriftSecurityException;
-import org.apache.accumulo.core.clientImpl.thrift.ThriftTableOperationException;
 import org.apache.accumulo.core.manager.thrift.ManagerClientService.Client;
-import org.apache.accumulo.core.rpc.ThriftUtil;
-import org.apache.thrift.transport.TTransportException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-public class ManagerThriftClient extends ThriftClientTypes<Client>
+public class ManagerThriftClient extends AbstractManagerClient<Client>
     implements ManagerClient<Client> {
 
   private static final Logger LOG = LoggerFactory.getLogger(ManagerThriftClient.class);
@@ -52,99 +37,8 @@ public class ManagerThriftClient extends ThriftClientTypes<Client>
     return getManagerConnection(LOG, this, context);
   }
 
-  public <R> R executeTableCommand(ClientContext context, Exec<R,Client> exec)
-      throws AccumuloException, AccumuloSecurityException, TableNotFoundException {
-    Client client = null;
-    while (true) {
-      try {
-        client = getConnectionWithRetry(context);
-        return exec.execute(client);
-      } catch (TTransportException tte) {
-        LOG.debug("ManagerClient request failed, retrying ... ", tte);
-        sleepUninterruptibly(100, MILLISECONDS);
-      } catch (ThriftSecurityException e) {
-        throw new AccumuloSecurityException(e.getUser(), e.getCode(), e);
-      } catch (ThriftTableOperationException e) {
-        switch (e.getType()) {
-          case NAMESPACE_NOTFOUND:
-            throw new TableNotFoundException(e.getTableName(), new NamespaceNotFoundException(e));
-          case NOTFOUND:
-            throw new TableNotFoundException(e);
-          default:
-            throw new AccumuloException(e);
-        }
-      } catch (ThriftNotActiveServiceException e) {
-        // Let it loop, fetching a new location
-        LOG.debug("Contacted a Manager which is no longer active, retrying");
-        sleepUninterruptibly(100, MILLISECONDS);
-      } catch (ThriftConcurrentModificationException e) {
-        throw new ConcurrentModificationException(e.getMessage(), e);
-      } catch (Exception e) {
-        throw new AccumuloException(e);
-      } finally {
-        if (client != null) {
-          ThriftUtil.close(client, context);
-        }
-      }
-    }
-  }
-
   @Override
-  public <R> R execute(ClientContext context, Exec<R,Client> exec)
-      throws AccumuloException, AccumuloSecurityException {
-    try {
-      return executeTableCommand(context, exec);
-    } catch (TableNotFoundException e) {
-      throw new AssertionError(e);
-    }
+  protected Logger getLogger() {
+    return LOG;
   }
-
-  public void executeVoidTableCommand(ClientContext context, ExecVoid<Client> exec)
-      throws AccumuloException, AccumuloSecurityException, TableNotFoundException {
-    Client client = null;
-    while (true) {
-      try {
-        client = getConnectionWithRetry(context);
-        exec.execute(client);
-        return;
-      } catch (TTransportException tte) {
-        LOG.debug("ManagerClient request failed, retrying ... ", tte);
-        sleepUninterruptibly(100, MILLISECONDS);
-      } catch (ThriftSecurityException e) {
-        throw new AccumuloSecurityException(e.getUser(), e.getCode(), e);
-      } catch (ThriftTableOperationException e) {
-        switch (e.getType()) {
-          case NAMESPACE_NOTFOUND:
-            throw new TableNotFoundException(e.getTableName(), new NamespaceNotFoundException(e));
-          case NOTFOUND:
-            throw new TableNotFoundException(e);
-          default:
-            throw new AccumuloException(e);
-        }
-      } catch (ThriftNotActiveServiceException e) {
-        // Let it loop, fetching a new location
-        LOG.debug("Contacted a Manager which is no longer active, retrying");
-        sleepUninterruptibly(100, MILLISECONDS);
-      } catch (ThriftConcurrentModificationException e) {
-        throw new ConcurrentModificationException(e.getMessage(), e);
-      } catch (Exception e) {
-        throw new AccumuloException(e);
-      } finally {
-        if (client != null) {
-          ThriftUtil.close(client, context);
-        }
-      }
-    }
-  }
-
-  @Override
-  public void executeVoid(ClientContext context, ExecVoid<Client> exec)
-      throws AccumuloException, AccumuloSecurityException {
-    try {
-      executeVoidTableCommand(context, exec);
-    } catch (TableNotFoundException e) {
-      throw new AccumuloException(e);
-    }
-  }
-
 }

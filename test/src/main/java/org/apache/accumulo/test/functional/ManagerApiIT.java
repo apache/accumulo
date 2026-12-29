@@ -23,7 +23,6 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.time.Duration;
 import java.util.Arrays;
-import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 
@@ -35,7 +34,6 @@ import org.apache.accumulo.core.client.security.SecurityErrorCode;
 import org.apache.accumulo.core.client.security.tokens.PasswordToken;
 import org.apache.accumulo.core.clientImpl.ClientContext;
 import org.apache.accumulo.core.clientImpl.Credentials;
-import org.apache.accumulo.core.clientImpl.thrift.TVersionedProperties;
 import org.apache.accumulo.core.conf.Property;
 import org.apache.accumulo.core.data.InstanceId;
 import org.apache.accumulo.core.manager.thrift.ManagerClientService;
@@ -185,19 +183,12 @@ public class ManagerApiIT extends SharedMiniClusterBase {
   public void testPermissions_modifySystemProperties() throws Exception {
     // To setSystemProperty, user needs SystemPermission.SYSTEM
     String propKey = Property.TSERV_TOTAL_MUTATION_QUEUE_MAX.getKey();
-    op = user -> client -> {
-      client.modifySystemProperties(TraceUtil.traceInfo(), user.toThrift(instanceId),
-          new TVersionedProperties(0, Map.of(propKey, "10000")));
-      return null;
+    ClientExecutable op = client -> {
+      client.instanceOperations().modifyProperties(map -> map.put(propKey, "10000"));
     };
-    expectPermissionDenied(op, regularUser);
-    expectPermissionSuccess(op, rootUser);
-    op = user -> client -> {
-      client.modifySystemProperties(TraceUtil.traceInfo(), user.toThrift(instanceId),
-          new TVersionedProperties(1, Map.of(propKey, "10000")));
-      return null;
-    };
-    expectPermissionSuccess(op, privilegedUser);
+    expectDenied(op, regularUser);
+    expectSuccess(op, rootUser);
+    expectSuccess(op, privilegedUser);
     try (AccumuloClient client = Accumulo.newClient().from(getClientProps()).build()) {
       client.instanceOperations().removeProperty(propKey); // clean up property
     }
@@ -212,30 +203,27 @@ public class ManagerApiIT extends SharedMiniClusterBase {
       client.instanceOperations().setProperty(propKey1, "10000"); // ensure it exists
       client.instanceOperations().setProperty(propKey2, "10000"); // ensure it exists
     }
-    op = user -> client -> {
-      client.removeSystemProperty(TraceUtil.traceInfo(), user.toThrift(instanceId), propKey1);
-      return null;
+    ClientExecutable op = client -> {
+      client.instanceOperations().removeProperty(propKey1);
     };
-    expectPermissionDenied(op, regularUser);
-    expectPermissionSuccess(op, rootUser);
-    op = user -> client -> {
-      client.removeSystemProperty(TraceUtil.traceInfo(), user.toThrift(instanceId), propKey2);
-      return null;
+    expectDenied(op, regularUser);
+    expectSuccess(op, rootUser);
+    op = client -> {
+      client.instanceOperations().removeProperty(propKey2);
     };
-    expectPermissionSuccess(op, privilegedUser);
+    expectSuccess(op, privilegedUser);
   }
 
   @Test
   public void testPermissions_setSystemProperty() throws Exception {
     // To setSystemProperty, user needs SystemPermission.SYSTEM
     String propKey = Property.TSERV_TOTAL_MUTATION_QUEUE_MAX.getKey();
-    op = user -> client -> {
-      client.setSystemProperty(TraceUtil.traceInfo(), user.toThrift(instanceId), propKey, "10000");
-      return null;
+    ClientExecutable op = client -> {
+      client.instanceOperations().setProperty(propKey, "10000");
     };
-    expectPermissionDenied(op, regularUser);
-    expectPermissionSuccess(op, rootUser);
-    expectPermissionSuccess(op, privilegedUser);
+    expectDenied(op, regularUser);
+    expectSuccess(op, rootUser);
+    expectSuccess(op, privilegedUser);
     try (AccumuloClient client = Accumulo.newClient().from(getClientProps()).build()) {
       client.instanceOperations().removeProperty(propKey); // clean up property
     }
@@ -317,6 +305,22 @@ public class ManagerApiIT extends SharedMiniClusterBase {
       Function<Credentials,ThriftClientTypes.Exec<Void,ManagerClientService.Client>> op,
       Credentials user) {
     var e = assertThrows(AccumuloSecurityException.class, () -> expectPermissionSuccess(op, user));
+    assertSame(SecurityErrorCode.PERMISSION_DENIED, e.getSecurityErrorCode());
+  }
+
+  interface ClientExecutable {
+    void call(AccumuloClient client) throws Exception;
+  }
+
+  private static void expectSuccess(ClientExecutable op, Credentials user) throws Exception {
+    try (AccumuloClient client = Accumulo.newClient().from(getClientProps())
+        .as(user.getPrincipal(), user.getToken()).build()) {
+      op.call(client);
+    }
+  }
+
+  private static void expectDenied(ClientExecutable op, Credentials user) {
+    var e = assertThrows(AccumuloSecurityException.class, () -> expectSuccess(op, user));
     assertSame(SecurityErrorCode.PERMISSION_DENIED, e.getSecurityErrorCode());
   }
 
