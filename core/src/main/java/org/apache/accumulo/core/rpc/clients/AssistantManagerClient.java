@@ -40,6 +40,7 @@ public class AssistantManagerClient extends AbstractManagerClient<Client> {
 
   private static final Logger log = LoggerFactory.getLogger(AssistantManagerClient.class);
 
+  @Override
   public Client getConnection(ClientContext context) {
     var assistants = new ArrayList<>(context.getServerPaths()
         .getAssistantManagers(ServiceLockPaths.AddressSelector.all(), true));
