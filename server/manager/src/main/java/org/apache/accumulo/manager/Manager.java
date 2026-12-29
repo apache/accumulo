@@ -1370,7 +1370,9 @@ public class Manager extends AbstractServer
       var userStore = new UserFateStore<FateEnv>(getContext(), SystemTables.FATE.tableName(),
           managerLock.getLockID(), isLockHeld);
 
-      var metaCleaner = new FateCleaner<>(metaStore, Duration.ofHours(8), this::getSteadyTime);
+      var metaCleaner = new FateCleaner<>(metaStore,
+          getConfiguration().getDuration(Property.MANAGER_FATE_USER_ABANDONED_CLEANUP_TIME),
+          this::getSteadyTime);
       ThreadPools
           .watchCriticalScheduledTask(
               getContext().getScheduledExecutor()
