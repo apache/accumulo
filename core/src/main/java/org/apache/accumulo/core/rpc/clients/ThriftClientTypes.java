@@ -45,6 +45,8 @@ public abstract class ThriftClientTypes<C extends TServiceClient> {
 
   public static final ManagerThriftClient MANAGER = new ManagerThriftClient("mgr");
 
+  public static final AssistantManagerClient ASSISTANT_MANAGER = new AssistantManagerClient("amgr");
+
   public static final TabletServerThriftClient TABLET_SERVER =
       new TabletServerThriftClient("tserver");
 

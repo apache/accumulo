@@ -2276,14 +2276,14 @@ public class FateWorkerService {
               case 4: // DESIRED
                 if (schemeField.type == org.apache.thrift.protocol.TType.LIST) {
                   {
-                    org.apache.thrift.protocol.TList _list94 = iprot.readListBegin();
-                    struct.desired = new java.util.ArrayList<TFatePartition>(_list94.size);
-                    @org.apache.thrift.annotation.Nullable TFatePartition _elem95;
-                    for (int _i96 = 0; _i96 < _list94.size; ++_i96)
+                    org.apache.thrift.protocol.TList _list86 = iprot.readListBegin();
+                    struct.desired = new java.util.ArrayList<TFatePartition>(_list86.size);
+                    @org.apache.thrift.annotation.Nullable TFatePartition _elem87;
+                    for (int _i88 = 0; _i88 < _list86.size; ++_i88)
                     {
-                      _elem95 = new TFatePartition();
-                      _elem95.read(iprot);
-                      struct.desired.add(_elem95);
+                      _elem87 = new TFatePartition();
+                      _elem87.read(iprot);
+                      struct.desired.add(_elem87);
                     }
                     iprot.readListEnd();
                   }
@@ -2328,9 +2328,9 @@ public class FateWorkerService {
           oprot.writeFieldBegin(DESIRED_FIELD_DESC);
           {
             oprot.writeListBegin(new org.apache.thrift.protocol.TList(org.apache.thrift.protocol.TType.STRUCT, struct.desired.size()));
-            for (TFatePartition _iter97 : struct.desired)
+            for (TFatePartition _iter89 : struct.desired)
             {
-              _iter97.write(oprot);
+              _iter89.write(oprot);
             }
             oprot.writeListEnd();
           }
@@ -2380,9 +2380,9 @@ public class FateWorkerService {
         if (struct.isSetDesired()) {
           {
             oprot.writeI32(struct.desired.size());
-            for (TFatePartition _iter98 : struct.desired)
+            for (TFatePartition _iter90 : struct.desired)
             {
-              _iter98.write(oprot);
+              _iter90.write(oprot);
             }
           }
         }
@@ -2410,14 +2410,14 @@ public class FateWorkerService {
           }
           if (incoming.get(3)) {
             {
-              org.apache.thrift.protocol.TList _list99 = iprot.readListBegin(org.apache.thrift.protocol.TType.STRUCT);
-              struct.desired = new java.util.ArrayList<TFatePartition>(_list99.size);
-              @org.apache.thrift.annotation.Nullable TFatePartition _elem100;
-              for (int _i101 = 0; _i101 < _list99.size; ++_i101)
+              org.apache.thrift.protocol.TList _list91 = iprot.readListBegin(org.apache.thrift.protocol.TType.STRUCT);
+              struct.desired = new java.util.ArrayList<TFatePartition>(_list91.size);
+              @org.apache.thrift.annotation.Nullable TFatePartition _elem92;
+              for (int _i93 = 0; _i93 < _list91.size; ++_i93)
               {
-                _elem100 = new TFatePartition();
-                _elem100.read(iprot);
-                struct.desired.add(_elem100);
+                _elem92 = new TFatePartition();
+                _elem92.read(iprot);
+                struct.desired.add(_elem92);
               }
             }
             struct.setDesiredIsSet(true);
@@ -3445,14 +3445,14 @@ public class FateWorkerService {
               case 3: // TPARTITIONS
                 if (schemeField.type == org.apache.thrift.protocol.TType.LIST) {
                   {
-                    org.apache.thrift.protocol.TList _list102 = iprot.readListBegin();
-                    struct.tpartitions = new java.util.ArrayList<TFatePartition>(_list102.size);
-                    @org.apache.thrift.annotation.Nullable TFatePartition _elem103;
-                    for (int _i104 = 0; _i104 < _list102.size; ++_i104)
+                    org.apache.thrift.protocol.TList _list94 = iprot.readListBegin();
+                    struct.tpartitions = new java.util.ArrayList<TFatePartition>(_list94.size);
+                    @org.apache.thrift.annotation.Nullable TFatePartition _elem95;
+                    for (int _i96 = 0; _i96 < _list94.size; ++_i96)
                     {
-                      _elem103 = new TFatePartition();
-                      _elem103.read(iprot);
-                      struct.tpartitions.add(_elem103);
+                      _elem95 = new TFatePartition();
+                      _elem95.read(iprot);
+                      struct.tpartitions.add(_elem95);
                     }
                     iprot.readListEnd();
                   }
@@ -3494,9 +3494,9 @@ public class FateWorkerService {
           oprot.writeFieldBegin(TPARTITIONS_FIELD_DESC);
           {
             oprot.writeListBegin(new org.apache.thrift.protocol.TList(org.apache.thrift.protocol.TType.STRUCT, struct.tpartitions.size()));
-            for (TFatePartition _iter105 : struct.tpartitions)
+            for (TFatePartition _iter97 : struct.tpartitions)
             {
-              _iter105.write(oprot);
+              _iter97.write(oprot);
             }
             oprot.writeListEnd();
           }
@@ -3540,9 +3540,9 @@ public class FateWorkerService {
         if (struct.isSetTpartitions()) {
           {
             oprot.writeI32(struct.tpartitions.size());
-            for (TFatePartition _iter106 : struct.tpartitions)
+            for (TFatePartition _iter98 : struct.tpartitions)
             {
-              _iter106.write(oprot);
+              _iter98.write(oprot);
             }
           }
         }
@@ -3566,14 +3566,14 @@ public class FateWorkerService {
           }
           if (incoming.get(2)) {
             {
-              org.apache.thrift.protocol.TList _list107 = iprot.readListBegin(org.apache.thrift.protocol.TType.STRUCT);
-              struct.tpartitions = new java.util.ArrayList<TFatePartition>(_list107.size);
-              @org.apache.thrift.annotation.Nullable TFatePartition _elem108;
-              for (int _i109 = 0; _i109 < _list107.size; ++_i109)
+              org.apache.thrift.protocol.TList _list99 = iprot.readListBegin(org.apache.thrift.protocol.TType.STRUCT);
+              struct.tpartitions = new java.util.ArrayList<TFatePartition>(_list99.size);
+              @org.apache.thrift.annotation.Nullable TFatePartition _elem100;
+              for (int _i101 = 0; _i101 < _list99.size; ++_i101)
               {
-                _elem108 = new TFatePartition();
-                _elem108.read(iprot);
-                struct.tpartitions.add(_elem108);
+                _elem100 = new TFatePartition();
+                _elem100.read(iprot);
+                struct.tpartitions.add(_elem100);
               }
             }
             struct.setTpartitionsIsSet(true);

@@ -25,6 +25,7 @@ import java.util.Collection;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.apache.accumulo.core.client.AccumuloException;
 import org.apache.accumulo.core.client.AccumuloSecurityException;
@@ -53,6 +54,8 @@ import org.apache.thrift.TException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.google.common.base.Preconditions;
+
 public class FateWorkerEnv implements FateEnv {
 
   private static final Logger log = LoggerFactory.getLogger(FateWorkerEnv.class);
@@ -61,7 +64,7 @@ public class FateWorkerEnv implements FateEnv {
   private final ServerContext ctx;
   private final ExecutorService refreshPool;
   private final ExecutorService renamePool;
-  private final ServiceLock serviceLock;
+  private final AtomicReference<ServiceLock> serviceLock = new AtomicReference<>();
   private final FileRangeCache fileRangeCache;
   private final EventHandler eventHandler;
   private final LiveTServerSet liveTServerSet;
@@ -78,6 +81,10 @@ public class FateWorkerEnv implements FateEnv {
       Thread.currentThread().interrupt();
       throw new IllegalStateException(e);
     }
+  }
+
+  public void setLock(ServiceLock lock) {
+    Preconditions.checkState(this.serviceLock.compareAndSet(null, lock));
   }
 
   private class EventSender implements Runnable {
@@ -148,7 +155,7 @@ public class FateWorkerEnv implements FateEnv {
     }
   }
 
-  FateWorkerEnv(ServerContext ctx, ServiceLock lock, LiveTServerSet liveTserverSet) {
+  FateWorkerEnv(ServerContext ctx, LiveTServerSet liveTserverSet) {
     this.ctx = ctx;
     this.refreshPool = ThreadPools.getServerThreadPools().getPoolBuilder("Tablet refresh ")
         .numCoreThreads(
@@ -159,7 +166,6 @@ public class FateWorkerEnv implements FateEnv {
     int poolSize = ctx.getConfiguration().getThreadCount(Property.MANAGER_RENAME_THREADS);
     this.renamePool = ThreadPools.getServerThreadPools().getPoolBuilder(FILE_RENAME_POOL.poolName)
         .numCoreThreads(poolSize).build();
-    this.serviceLock = lock;
     this.fileRangeCache = new FileRangeCache(ctx);
     this.eventHandler = new EventHandler();
     this.liveTServerSet = liveTserverSet;
@@ -195,7 +201,7 @@ public class FateWorkerEnv implements FateEnv {
 
   @Override
   public ServiceLock getServiceLock() {
-    return serviceLock;
+    return serviceLock.get();
   }
 
   @Override
