@@ -1379,7 +1379,9 @@ public class Manager extends AbstractServer
                   .scheduleWithFixedDelay(metaCleaner::ageOff, 10, getConfiguration()
                       .getTimeInMillis(Property.MANAGER_FATE_CLEANER_META_THREADS_INTERVAL),
                       MILLISECONDS));
-      var userCleaner = new FateCleaner<>(userStore, Duration.ofHours(8), this::getSteadyTime);
+      var userCleaner = new FateCleaner<>(userStore,
+          getConfiguration().getDuration(Property.MANAGER_FATE_USER_ABANDONED_CLEANUP_TIME),
+          this::getSteadyTime);
       ThreadPools
           .watchCriticalScheduledTask(
               getContext().getScheduledExecutor()
