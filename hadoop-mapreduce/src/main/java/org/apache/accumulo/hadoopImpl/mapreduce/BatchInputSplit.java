@@ -110,11 +110,9 @@ public class BatchInputSplit extends RangeInputSplit {
   public long getLength() throws IOException {
     long sum = 0;
     for (Range range : ranges) {
-      long length = SplitUtils.getRangeLength(range);
-      sum += length;
-      // either the estimate for a single range or the sum can overflow, but some frameworks ignore
-      // splits that do not have a positive length
-      if (length <= 0 || sum <= 0) {
+      sum += SplitUtils.getRangeLength(range);
+      if (sum < 0) {
+        // the sum overflowed
         return Long.MAX_VALUE;
       }
     }

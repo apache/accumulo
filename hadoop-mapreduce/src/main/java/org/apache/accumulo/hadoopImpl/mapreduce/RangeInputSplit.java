@@ -119,10 +119,7 @@ public class RangeInputSplit extends InputSplit implements Writable {
    */
   @Override
   public long getLength() throws IOException {
-    long length = SplitUtils.getRangeLength(range);
-    // the estimate can overflow to zero or a negative number when both rows have at least 7 bytes,
-    // but some frameworks ignore splits that do not have a positive length
-    return length > 0 ? length : Long.MAX_VALUE;
+    return SplitUtils.getRangeLength(range);
   }
 
   @Override

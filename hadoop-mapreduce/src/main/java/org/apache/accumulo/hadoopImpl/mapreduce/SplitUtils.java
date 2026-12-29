@@ -65,7 +65,10 @@ public class SplitUtils {
       diff |= 0xff;
     }
 
-    return diff + 1;
+    long length = diff + 1;
+    // the estimate can overflow to zero or a negative number when both rows have at least 7 bytes,
+    // but some frameworks ignore splits that do not have a positive length
+    return length > 0 ? length : Long.MAX_VALUE;
   }
 
   static byte[] extractBytes(ByteSequence seq, int numBytes) {
