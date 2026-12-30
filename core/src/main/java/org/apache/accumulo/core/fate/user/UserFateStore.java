@@ -292,6 +292,7 @@ public class UserFateStore<T> extends AbstractFateStore<T> {
       // fetch each column needed for the record
       TxAdminColumnFamily.STATUS_COLUMN.fetch(scanner);
       TxAdminColumnFamily.FATE_OP_COLUMN.fetch(scanner);
+      TxAdminColumnFamily.RESERVATION_COLUMN.fetch(scanner);
       scanner.fetchColumnFamily(RepoColumnFamily.NAME);
       TxColumnFamily.CREATE_TIME_COLUMN.fetch(scanner);
 
@@ -300,6 +301,7 @@ public class UserFateStore<T> extends AbstractFateStore<T> {
       FateOperation op = null;
       Repo<T> top = null;
       long createdTime = 0;
+      ZooUtil.LockID reservedBy = null;
 
       // loop through scanner entries, build TxSnapshot record
       for (Entry<Key,Value> entry : scanner) {
@@ -309,6 +311,8 @@ public class UserFateStore<T> extends AbstractFateStore<T> {
           status = TStatus.valueOf(val.toString());
         } else if (TxAdminColumnFamily.FATE_OP_COLUMN.hasColumns(entry.getKey())) {
           op = (Fate.FateOperation) deserializeTxInfo(TxInfo.FATE_OP, val.get());
+        } else if (TxAdminColumnFamily.RESERVATION_COLUMN.hasColumns(entry.getKey())) {
+          reservedBy = FateReservation.deserialize(val.get()).getLockID();
         } else if (RepoColumnFamily.NAME.equals(colf)) {
           if (top == null) {
             top = (Repo<T>) deserialize(entry.getValue().get());
@@ -317,7 +321,7 @@ public class UserFateStore<T> extends AbstractFateStore<T> {
           createdTime = Long.parseLong(val.toString());
         }
       }
-      return new TxSnapshot<>(status, op, top, createdTime);
+      return new TxSnapshot<>(status, op, top, createdTime, reservedBy);
     } catch (TableNotFoundException e) {
       throw new IllegalStateException(tableName + " not found!", e);
     }

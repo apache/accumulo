@@ -28,6 +28,8 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 
+import org.apache.accumulo.core.fate.zookeeper.ZooUtil.LockID;
+
 /**
  * Read only access to a Transaction Store.
  *
@@ -59,8 +61,12 @@ public interface ReadOnlyFateStore<T> {
   /**
    * Record to hold a fate transaction's data for use in AdminUtil
    */
-  record TxSnapshot<T>(TStatus status, Fate.FateOperation fateOp, Repo<T> top, long timeCreated) {
-  };
+  record TxSnapshot<T>(TStatus status, Fate.FateOperation fateOp, Repo<T> top, long timeCreated,
+      LockID reservedBy) {
+    public TxSnapshot(TStatus status, Fate.FateOperation fateOp, Repo<T> top, long timeCreated) {
+      this(status, fateOp, top, timeCreated, null);
+    }
+  }
 
   /**
    * Reads the data related to fate transaction without reserving it.
