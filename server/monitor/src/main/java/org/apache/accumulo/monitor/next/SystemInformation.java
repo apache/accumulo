@@ -1413,13 +1413,14 @@ public class SystemInformation {
                 + balancerRG + ", but there are no TabletServers.");
       }
 
-      if (systemTableCompactionErrors.contains(table)) {
+      var services = systemTableCompactionServices.getOrDefault(table, Set.of());
+
+      if (systemTableCompactionErrors.contains(table) || services.isEmpty()) {
         addAlert(Critical, Table, "Unable to determine the compaction services for table "
             + table.tableName() + ", check its compaction dispatcher configuration.");
       }
 
-      for (CompactionServiceId service : systemTableCompactionServices.getOrDefault(table,
-          Set.of())) {
+      for (CompactionServiceId service : services) {
         Set<String> compactionRGs = compactionServiceGroups.get(service);
         if (compactionRGs == null) {
           addAlert(Critical, Table, "Table " + table.tableName()
