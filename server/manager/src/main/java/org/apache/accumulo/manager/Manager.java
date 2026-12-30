@@ -1370,24 +1370,22 @@ public class Manager extends AbstractServer
       var userStore = new UserFateStore<FateEnv>(getContext(), SystemTables.FATE.tableName(),
           managerLock.getLockID(), isLockHeld);
 
-      var metaCleaner = new FateCleaner<>(metaStore,
-          getConfiguration().getDuration(Property.MANAGER_FATE_USER_ABANDONED_CLEANUP_TIME),
+      var metaCleaner = new FateCleaner<>(
+          metaStore, getConfiguration()
+              .getDuration(Property.MANAGER_FATE_USER_ABANDONED_CLEANUP_TIME).dividedBy(2),
           this::getSteadyTime);
-      ThreadPools
-          .watchCriticalScheduledTask(
-              getContext().getScheduledExecutor()
-                  .scheduleWithFixedDelay(metaCleaner::ageOff, 10, getConfiguration()
-                      .getTimeInMillis(Property.MANAGER_FATE_CLEANER_META_THREADS_INTERVAL),
-                      MILLISECONDS));
-      var userCleaner = new FateCleaner<>(userStore,
-          getConfiguration().getDuration(Property.MANAGER_FATE_USER_ABANDONED_CLEANUP_TIME),
+      ThreadPools.watchCriticalScheduledTask(
+          getContext().getScheduledExecutor().scheduleWithFixedDelay(metaCleaner::ageOff, 10,
+              getConfiguration().getTimeInMillis(Property.MANAGER_FATE_META_THREADS_INTERVAL),
+              MILLISECONDS));
+      var userCleaner = new FateCleaner<>(
+          userStore, getConfiguration()
+              .getDuration(Property.MANAGER_FATE_USER_ABANDONED_CLEANUP_TIME).dividedBy(2),
           this::getSteadyTime);
-      ThreadPools
-          .watchCriticalScheduledTask(
-              getContext().getScheduledExecutor()
-                  .scheduleWithFixedDelay(userCleaner::ageOff, 10, getConfiguration()
-                      .getTimeInMillis(Property.MANAGER_FATE_CLEANER_USER_THREADS_INTERVAL),
-                      MILLISECONDS));
+      ThreadPools.watchCriticalScheduledTask(
+          getContext().getScheduledExecutor().scheduleWithFixedDelay(userCleaner::ageOff, 10,
+              getConfiguration().getTimeInMillis(Property.MANAGER_FATE_USER_THREADS_INTERVAL),
+              MILLISECONDS));
 
     } catch (KeeperException | InterruptedException e) {
       if (e instanceof InterruptedException) {

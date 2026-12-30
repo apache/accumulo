@@ -531,17 +531,19 @@ public enum Property {
           maximum value of 60m.
           """.formatted(MANAGER_FATE_USER_CONFIG.getKey(), MANAGER_FATE_META_CONFIG.getKey()),
       "4.0.0"),
-  MANAGER_FATE_CLEANER_USER_THREADS_INTERVAL("manager.fate.cleaner.user.threads.interval", "4h",
+  MANAGER_FATE_USER_THREADS_INTERVAL("manager.fate.user.threads.interval", "4h",
       PropertyType.TIMEDURATION,
       "The interval at which the user Fate Cleaner background threads will run.", "4.0.0"),
-  MANAGER_FATE_CLEANER_META_THREADS_INTERVAL("manager.fate.cleaner.meta.threads.interval", "4h",
+  MANAGER_FATE_META_THREADS_INTERVAL("manager.fate.meta.threads.interval", "4h",
       PropertyType.TIMEDURATION,
       "The interval at which the system Fate Cleaner background threads will run.", "4.0.0"),
   MANAGER_FATE_USER_ABANDONED_CLEANUP_TIME("manager.fate.user.abandoned.cleanup.time", "8h",
       PropertyType.TIMEDURATION,
       "The age of an abandoned fate operation to be removed. An abandoned fate operation is one that has "
           + "completed, and no client has inquired about the result of the operation. For example, if the value "
-          + "is 5h, abandoned fate operations that are 5 hours old will be cleaned up.",
+          + "is 5h, abandoned fate operations that are 5 hours old will be cleaned up. Setting this value too low "
+          + "may interfere with live clients and time out their finished fate operations before they can inquire "
+          + "about the result.",
       "4.0.0"),
   MANAGER_STATUS_THREAD_POOL_SIZE("manager.status.threadpool.size", "0", PropertyType.THREAD_COUNT,
       "The number of threads to use when fetching the tablet server status for balancing. Zero "
@@ -1749,7 +1751,7 @@ public enum Property {
       MANAGER_RECOVERY_WAL_EXISTENCE_CACHE_TIME, MANAGER_COMPACTION_SERVICE_PRIORITY_QUEUE_SIZE,
       MANAGER_TABLET_REFRESH_MINTHREADS, MANAGER_TABLET_REFRESH_MAXTHREADS,
       MANAGER_TABLET_MERGEABILITY_INTERVAL, MANAGER_FATE_CONDITIONAL_WRITER_THREADS_MAX,
-      MANAGER_FATE_CLEANER_USER_THREADS_INTERVAL, MANAGER_FATE_CLEANER_META_THREADS_INTERVAL,
+      MANAGER_FATE_USER_THREADS_INTERVAL, MANAGER_FATE_META_THREADS_INTERVAL,
 
       // SSERV options
       SSERV_CACHED_TABLET_METADATA_REFRESH_PERCENT, SSERV_THREADCHECK, SSERV_CLIENTPORT,
