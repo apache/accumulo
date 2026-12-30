@@ -84,6 +84,7 @@ import org.apache.accumulo.core.metrics.flatbuffers.FTag;
 import org.apache.accumulo.core.process.thrift.MetricResponse;
 import org.apache.accumulo.core.process.thrift.MetricSource;
 import org.apache.accumulo.core.spi.balancer.TableLoadBalancer;
+import org.apache.accumulo.core.spi.compaction.CompactionServiceId;
 import org.apache.accumulo.core.tabletscan.thrift.ActiveScan;
 import org.apache.accumulo.core.util.compaction.RunningCompactionInfo;
 import org.apache.accumulo.monitor.next.InformationFetcher.MetricFetcher;
@@ -642,6 +643,9 @@ public class SystemInformation {
   private final Set<String> resourceGroups = ConcurrentHashMap.newKeySet();
   private final Set<ServerId> problemHosts = ConcurrentHashMap.newKeySet();
   private final Set<ServerId> metricProblemHosts = ConcurrentHashMap.newKeySet();
+  // Servers whose metrics fetch failed in this refresh. Unlike problemHosts, this excludes
+  // servers retained from earlier refreshes.
+  private final Set<ServerId> metricErrorHosts = ConcurrentHashMap.newKeySet();
   private final Set<ServerId> retainedProblemHosts = ConcurrentHashMap.newKeySet();
   private final Set<ServerId> managers = ConcurrentHashMap.newKeySet();
   private final AtomicReference<ServerId> gc = new AtomicReference<>();
@@ -679,6 +683,10 @@ public class SystemInformation {
   private final EnumMap<AlertPriority,AtomicLong> alertCounts = new EnumMap<>(AlertPriority.class);
 
   private final Set<String> configuredCompactionResourceGroups = ConcurrentHashMap.newKeySet();
+  private final Map<CompactionServiceId,Set<String>> compactionServiceGroups =
+      new ConcurrentHashMap<>();
+  private final Map<SystemTables,Set<CompactionServiceId>> systemTableCompactionServices =
+      new ConcurrentHashMap<>();
 
   private final List<FateTransaction> fateTransactions = new ArrayList<>();
 
@@ -705,6 +713,7 @@ public class SystemInformation {
     resourceGroups.clear();
     problemHosts.clear();
     metricProblemHosts.clear();
+    metricErrorHosts.clear();
     retainedProblemHosts.clear();
     managers.clear();
     compactors.clear();
@@ -720,6 +729,8 @@ public class SystemInformation {
     runningCompactionsPerTable.clear();
     tableCompactions.clear();
     configuredCompactionResourceGroups.clear();
+    compactionServiceGroups.clear();
+    systemTableCompactionServices.clear();
     componentStatuses.clear();
     managerGoalState = null;
     serverMetricsView.clear();
@@ -1225,6 +1236,7 @@ public class SystemInformation {
   public void processMetricsError(ServerId server) {
     problemHosts.add(server);
     metricProblemHosts.add(server);
+    metricErrorHosts.add(server);
     allMetrics.invalidate(server);
   }
 
@@ -1244,8 +1256,14 @@ public class SystemInformation {
     resourceGroups.add(server.getResourceGroup().canonical());
   }
 
-  public void addConfiguredCompactionGroups(Set<String> groups) {
-    configuredCompactionResourceGroups.addAll(groups);
+  public void addConfiguredCompactionGroups(Map<CompactionServiceId,Set<String>> groupsByService) {
+    compactionServiceGroups.putAll(groupsByService);
+    groupsByService.values().forEach(configuredCompactionResourceGroups::addAll);
+  }
+
+  public void addSystemTableCompactionServices(SystemTables table,
+      Set<CompactionServiceId> services) {
+    systemTableCompactionServices.put(table, services);
   }
 
   private void computeAlerts(final List<UpdateTaskFuture> failures,
@@ -1373,6 +1391,12 @@ public class SystemInformation {
       }
     });
 
+    // Compactors that failed to return metrics in this refresh are still running.
+    Set<String> compactorGroups = new HashSet<>(compactors.keySet());
+    Stream.concat(metricErrorHosts.stream(), failedOrCancelledServers.stream())
+        .filter(serverId -> serverId.getType() == ServerId.Type.COMPACTOR)
+        .map(serverId -> serverId.getResourceGroup().canonical()).forEach(compactorGroups::add);
+
     for (SystemTables table : SystemTables.values()) {
       TableConfiguration tconf = this.ctx.getTableConfiguration(table.tableId());
       String balancerRG = tconf.get(TableLoadBalancer.TABLE_ASSIGNMENT_GROUP_PROPERTY);
@@ -1381,6 +1405,29 @@ public class SystemInformation {
         addAlert(Critical, Table,
             "Table " + table.tableName() + " configured to balance tablets in resource group "
                 + balancerRG + ", but there are no TabletServers.");
+      }
+
+      var services = systemTableCompactionServices.getOrDefault(table, Set.of());
+
+      if (services.isEmpty()) {
+        addAlert(Critical, Table, "Unable to determine the compaction services for table "
+            + table.tableName() + ", check its compaction dispatcher configuration.");
+      }
+
+      for (CompactionServiceId service : services) {
+        Set<String> compactionRGs = compactionServiceGroups.get(service);
+        if (compactionRGs == null) {
+          addAlert(Critical, Table, "Table " + table.tableName()
+              + " configured to use compaction service " + service + ", but it does not exist.");
+          continue;
+        }
+        for (String compactionRG : compactionRGs) {
+          if (!compactorGroups.contains(compactionRG)) {
+            addAlert(Critical, Table,
+                "Table " + table.tableName() + " configured to compact tablets in resource group "
+                    + compactionRG + ", but there are no Compactors.");
+          }
+        }
       }
     }
 

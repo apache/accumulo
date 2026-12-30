@@ -18,6 +18,7 @@
  */
 package org.apache.accumulo.core.spi.compaction;
 
+import java.util.Collection;
 import java.util.Map;
 
 import org.apache.accumulo.core.data.TableId;
@@ -88,4 +89,12 @@ public interface CompactionDispatcher {
    * Accumulo calls this method for compactions to determine what service to use.
    */
   CompactionDispatch dispatch(DispatchParameters params);
+
+  /**
+   * Returns every dispatch that {@link #dispatch(DispatchParameters)} could return for this
+   * dispatcher, including ones that are only used for certain execution hints.
+   *
+   * @since 4.0.0
+   */
+  Collection<CompactionDispatch> possibleDispatches();
 }

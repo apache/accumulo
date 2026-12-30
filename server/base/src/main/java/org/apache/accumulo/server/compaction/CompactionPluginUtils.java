@@ -24,7 +24,6 @@ import java.net.URI;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -352,8 +351,17 @@ public class CompactionPluginUtils {
    */
   public static Set<String> getConfiguredCompactionResourceGroups(ServerContext ctx)
       throws ReflectiveOperationException {
+    return getCompactionResourceGroupsByService(ctx).values().stream().flatMap(Set::stream)
+        .collect(Collectors.toSet());
+  }
 
-    Set<String> groups = new HashSet<>();
+  /**
+   * Returns the resource groups each configured compaction service could use.
+   */
+  public static Map<CompactionServiceId,Set<String>>
+      getCompactionResourceGroupsByService(ServerContext ctx) throws ReflectiveOperationException {
+
+    Map<CompactionServiceId,Set<String>> groups = new HashMap<>();
     AccumuloConfiguration config = ctx.getConfiguration();
     CompactionServicesConfig servicesConfig = new CompactionServicesConfig(config);
 
@@ -365,13 +373,15 @@ public class CompactionPluginUtils {
           Class.forName(plannerClassName).asSubclass(CompactionPlanner.class);
       CompactionPlanner planner = plannerClass.getDeclaredConstructor().newInstance();
 
-      var initParams = new CompactionPlannerInitParams(CompactionServiceId.of(serviceId),
+      CompactionServiceId compactionServiceId = CompactionServiceId.of(serviceId);
+      var initParams = new CompactionPlannerInitParams(compactionServiceId,
           servicesConfig.getPlannerPrefix(serviceId), servicesConfig.getOptions().get(serviceId),
           new ServiceEnvironmentImpl(ctx));
 
       planner.init(initParams);
 
-      initParams.getRequestedGroups().stream().map(AbstractId::canonical).forEach(groups::add);
+      groups.put(compactionServiceId, initParams.getRequestedGroups().stream()
+          .map(AbstractId::canonical).collect(Collectors.toUnmodifiableSet()));
     }
     return groups;
   }

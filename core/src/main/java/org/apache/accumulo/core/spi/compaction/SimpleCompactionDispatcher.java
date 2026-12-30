@@ -20,9 +20,11 @@ package org.apache.accumulo.core.spi.compaction;
 
 import static org.apache.accumulo.core.Constants.DEFAULT_COMPACTION_SERVICE_NAME;
 
+import java.util.Collection;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.stream.Stream;
 
 import org.apache.accumulo.core.client.admin.CompactionConfig;
 
@@ -119,6 +121,11 @@ public class SimpleCompactionDispatcher implements CompactionDispatcher {
       }
     }
     return services.get(params.getCompactionKind());
+  }
+
+  @Override
+  public Collection<CompactionDispatch> possibleDispatches() {
+    return Stream.concat(services.values().stream(), userServices.values().stream()).toList();
   }
 
 }

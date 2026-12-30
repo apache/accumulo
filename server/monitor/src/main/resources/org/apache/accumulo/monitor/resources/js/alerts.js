@@ -100,7 +100,9 @@ function createDataTable() {
         "data": "category"
       },
       {
-        "data": "message"
+        // messages can contain configuration values, so escape them
+        "data": "message",
+        "render": DataTable.render.text()
       }
     ]
   });

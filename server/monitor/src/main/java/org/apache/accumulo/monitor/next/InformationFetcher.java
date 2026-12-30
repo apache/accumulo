@@ -42,6 +42,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import jakarta.ws.rs.ServiceUnavailableException;
@@ -76,6 +77,7 @@ import org.apache.accumulo.core.process.thrift.MetricResponse;
 import org.apache.accumulo.core.process.thrift.ServerProcessService.Client;
 import org.apache.accumulo.core.rpc.ThriftUtil;
 import org.apache.accumulo.core.rpc.clients.ThriftClientTypes;
+import org.apache.accumulo.core.spi.compaction.CompactionDispatch;
 import org.apache.accumulo.core.tabletscan.thrift.ActiveScan;
 import org.apache.accumulo.core.tabletscan.thrift.TabletScanClientService;
 import org.apache.accumulo.core.trace.TraceUtil;
@@ -471,7 +473,18 @@ public class InformationFetcher implements RemovalListener<ServerId,MetricRespon
     public void run() {
       try {
         summary.addConfiguredCompactionGroups(
-            CompactionPluginUtils.getConfiguredCompactionResourceGroups(ctx));
+            CompactionPluginUtils.getCompactionResourceGroupsByService(ctx));
+        // Each table is handled separately so one bad dispatcher does not hide the other tables.
+        for (SystemTables table : SystemTables.values()) {
+          try {
+            summary.addSystemTableCompactionServices(table,
+                ctx.getTableConfiguration(table.tableId()).getCompactionDispatcher()
+                    .possibleDispatches().stream().map(CompactionDispatch::getService)
+                    .collect(Collectors.toSet()));
+          } catch (RuntimeException | LinkageError e) {
+            LOG.warn("Error determining compaction services for table {}", table.tableName(), e);
+          }
+        }
       } catch (ReflectiveOperationException e) {
         throw new IllegalStateException(e);
       }
