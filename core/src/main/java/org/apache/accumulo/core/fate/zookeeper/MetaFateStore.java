@@ -73,7 +73,6 @@ import org.slf4j.LoggerFactory;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Preconditions;
 import com.google.common.base.Suppliers;
-import com.google.common.collect.Range;
 import com.google.common.collect.RangeSet;
 import com.google.common.collect.TreeRangeSet;
 
@@ -654,7 +653,7 @@ public class MetaFateStore<T> extends AbstractFateStore<T> {
       EnumSet<TStatus> statuses) {
 
     RangeSet<FateId> rangeSet = TreeRangeSet.create();
-    partitions.forEach(partition -> rangeSet.add(Range.closed(partition.start(), partition.end())));
+    partitions.forEach(partition -> rangeSet.add(partition.toRange()));
 
     return getTransactions(statuses).filter(fis -> rangeSet.contains(fis.getFateId()));
   }

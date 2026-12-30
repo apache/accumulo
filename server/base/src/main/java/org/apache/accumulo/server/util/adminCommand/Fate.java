@@ -266,9 +266,11 @@ public class Fate extends ServerKeywordExecutable<FateOpts> {
   private FateStores createFateStores(ServerContext context, ZooSession zk, ServiceLock adminLock)
       throws InterruptedException, KeeperException {
     var lockId = adminLock.getLockID();
-    MetaFateStore<Fate> mfs = new MetaFateStore<>(zk, lockId, null);
+    Predicate<ZooUtil.LockID> isLockHeld =
+        lock -> ServiceLock.isLockHeld(context.getZooCache(), lock);
+    MetaFateStore<Fate> mfs = new MetaFateStore<>(zk, lockId, isLockHeld);
     UserFateStore<Fate> ufs =
-        new UserFateStore<>(context, SystemTables.FATE.tableName(), lockId, null);
+        new UserFateStore<>(context, SystemTables.FATE.tableName(), lockId, isLockHeld);
     return new FateStores(FateInstanceType.META, mfs, FateInstanceType.USER, ufs);
   }
 

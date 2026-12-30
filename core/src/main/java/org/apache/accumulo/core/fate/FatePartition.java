@@ -22,6 +22,8 @@ import java.util.UUID;
 
 import org.apache.accumulo.core.manager.thrift.TFatePartition;
 
+import com.google.common.collect.Range;
+
 public record FatePartition(FateId start, FateId end) {
 
   public TFatePartition toThrift() {
@@ -48,17 +50,26 @@ public record FatePartition(FateId start, FateId end) {
 
   private static final UUID LAST_UUID = new UUID(-1, -1);
 
+  public static FatePartition single(FateId fateId) {
+    var uuid = fateId.getTxUUID();
+    if (uuid.equals(LAST_UUID)) {
+      return new FatePartition(fateId, fateId);
+    }
+    long lsb = uuid.getLeastSignificantBits() + 1;
+    long msb = uuid.getMostSignificantBits() + (lsb == 0 ? 1 : 0);
+    return new FatePartition(fateId, FateId.from(fateId.getType(), new UUID(msb, lsb)));
+  }
+
   public boolean isEndInclusive() {
     return end.getTxUUID().equals(LAST_UUID);
   }
 
-  public boolean contains(FateId fateId) {
-    if (isEndInclusive()) {
-      return fateId.compareTo(start) >= 0 && fateId.compareTo(end) <= 0;
-    } else {
-      return fateId.compareTo(start) >= 0 && fateId.compareTo(end) < 0;
-    }
+  public Range<FateId> toRange() {
+    return isEndInclusive() ? Range.closed(start, end) : Range.closedOpen(start, end);
+  }
 
+  public boolean contains(FateId fateId) {
+    return toRange().contains(fateId);
   }
 
   public FateInstanceType getType() {

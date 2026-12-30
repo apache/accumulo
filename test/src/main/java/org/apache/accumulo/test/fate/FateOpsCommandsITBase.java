@@ -66,6 +66,7 @@ import org.apache.accumulo.core.fate.user.UserFateStore;
 import org.apache.accumulo.core.fate.zookeeper.MetaFateStore;
 import org.apache.accumulo.core.fate.zookeeper.ZooUtil;
 import org.apache.accumulo.core.iterators.IteratorUtil;
+import org.apache.accumulo.core.lock.ServiceLock;
 import org.apache.accumulo.core.lock.ServiceLockPaths.AddressSelector;
 import org.apache.accumulo.core.lock.ServiceLockPaths.ResourceGroupPredicate;
 import org.apache.accumulo.core.metadata.SystemTables;
@@ -770,6 +771,52 @@ public abstract class FateOpsCommandsITBase extends SharedMiniClusterBase
     } finally {
       fate.shutdown(Duration.ofMinutes(1));
     }
+  }
+
+  @Test
+  public void testFateCommandsWithDeadReservations() throws Exception {
+    try {
+      stopManagerAndExecuteTest(this::testFateCommandsWithDeadReservations);
+    } finally {
+      startManager();
+    }
+  }
+
+  protected void testFateCommandsWithDeadReservations(FateStore<LatchTestEnv> store,
+      ServerContext sctx) throws Exception {
+    Fate<LatchTestEnv> fate = initFateNoDeadResCleaner(store);
+    var deadLockId = new ZooUtil.LockID(sctx.getServerPaths().createManagerPath().toString(),
+        "zlock#" + UUID.randomUUID() + "#0000000000", 1);
+
+    try (FateStore<LatchTestEnv> deadStore = createStore(store.type(), sctx, deadLockId)) {
+      FateId fateId1 = fate.startTransaction();
+      FateId fateId2 = fate.startTransaction();
+      deadStore.reserve(fateId1);
+      deadStore.reserve(fateId2);
+
+      ProcessInfo p = getCluster().exec(org.apache.accumulo.server.util.adminCommand.Fate.class,
+          fateId1.canonical(), "--fail");
+      assertEquals(0, p.getProcess().waitFor());
+      assertTrue(p.readStdOut().contains("Failing transaction: " + fateId1));
+
+      p = getCluster().exec(org.apache.accumulo.server.util.adminCommand.Fate.class,
+          fateId2.canonical(), "--delete");
+      assertEquals(0, p.getProcess().waitFor());
+      assertTrue(p.readStdOut().contains("Deleting transaction: " + fateId2));
+
+      assertEquals(Map.of(fateId1.canonical(), "FAILED_IN_PROGRESS"), getFateIdsFromSummary());
+    } finally {
+      fate.shutdown(Duration.ofMinutes(1));
+    }
+  }
+
+  private FateStore<LatchTestEnv> createStore(FateInstanceType type, ServerContext sctx,
+      ZooUtil.LockID lockID) throws Exception {
+    Predicate<ZooUtil.LockID> isLockHeld = lock -> ServiceLock.isLockHeld(sctx.getZooCache(), lock);
+    return switch (type) {
+      case META -> new MetaFateStore<>(sctx.getZooSession(), lockID, isLockHeld);
+      case USER -> new UserFateStore<>(sctx, SystemTables.FATE.tableName(), lockID, isLockHeld);
+    };
   }
 
   @Test
