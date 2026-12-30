@@ -97,6 +97,8 @@ public abstract class AccumuloClusterHarness extends AccumuloITBase
   public static void tearDownHarness() {
     if (krb != null) {
       krb.stop();
+      krb = null;
+      UserGroupInformation.setConfiguration(new Configuration(false));
     }
   }
 
