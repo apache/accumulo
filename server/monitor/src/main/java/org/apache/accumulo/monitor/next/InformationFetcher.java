@@ -472,9 +472,19 @@ public class InformationFetcher implements RemovalListener<ServerId,MetricRespon
     @Override
     public void run() {
       try {
-        var groupsByService = CompactionPluginUtils.getCompactionResourceGroupsByService(ctx);
-        summary.addConfiguredCompactionGroups(groupsByService);
-        addSystemTableCompactionServices(ctx, summary);
+        summary.addConfiguredCompactionGroups(
+            CompactionPluginUtils.getCompactionResourceGroupsByService(ctx));
+        // Each table is handled separately so one bad dispatcher does not hide the other tables.
+        for (SystemTables table : SystemTables.values()) {
+          try {
+            summary.addSystemTableCompactionServices(table,
+                ctx.getTableConfiguration(table.tableId()).getCompactionDispatcher()
+                    .possibleDispatches().stream().map(CompactionDispatch::getService)
+                    .collect(Collectors.toSet()));
+          } catch (RuntimeException | LinkageError e) {
+            LOG.warn("Error determining compaction services for table {}", table.tableName(), e);
+          }
+        }
       } catch (ReflectiveOperationException e) {
         throw new IllegalStateException(e);
       }
@@ -524,22 +534,6 @@ public class InformationFetcher implements RemovalListener<ServerId,MetricRespon
       return "Error fetching configured compaction resource groups";
     }
 
-  }
-
-  // Each table is handled separately so one bad dispatcher does not hide the other tables.
-  private static void addSystemTableCompactionServices(ServerContext ctx,
-      SystemInformation summary) {
-    for (SystemTables table : SystemTables.values()) {
-      try {
-        summary.addSystemTableCompactionServices(table,
-            ctx.getTableConfiguration(table.tableId()).getCompactionDispatcher()
-                .possibleDispatches().stream().map(CompactionDispatch::getService)
-                .collect(Collectors.toSet()));
-      } catch (RuntimeException | LinkageError e) {
-        LOG.warn("Error determining compaction services for table {}", table.tableName(), e);
-        summary.addSystemTableCompactionError(table);
-      }
-    }
   }
 
   class ActiveScansFetcher implements UpdateTask<ServerId> {

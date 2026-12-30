@@ -687,7 +687,6 @@ public class SystemInformation {
       new ConcurrentHashMap<>();
   private final Map<SystemTables,Set<CompactionServiceId>> systemTableCompactionServices =
       new ConcurrentHashMap<>();
-  private final Set<SystemTables> systemTableCompactionErrors = ConcurrentHashMap.newKeySet();
 
   private final List<FateTransaction> fateTransactions = new ArrayList<>();
 
@@ -732,7 +731,6 @@ public class SystemInformation {
     configuredCompactionResourceGroups.clear();
     compactionServiceGroups.clear();
     systemTableCompactionServices.clear();
-    systemTableCompactionErrors.clear();
     componentStatuses.clear();
     managerGoalState = null;
     serverMetricsView.clear();
@@ -1263,10 +1261,6 @@ public class SystemInformation {
     groupsByService.values().forEach(configuredCompactionResourceGroups::addAll);
   }
 
-  public void addSystemTableCompactionError(SystemTables table) {
-    systemTableCompactionErrors.add(table);
-  }
-
   public void addSystemTableCompactionServices(SystemTables table,
       Set<CompactionServiceId> services) {
     systemTableCompactionServices.put(table, services);
@@ -1415,7 +1409,7 @@ public class SystemInformation {
 
       var services = systemTableCompactionServices.getOrDefault(table, Set.of());
 
-      if (systemTableCompactionErrors.contains(table) || services.isEmpty()) {
+      if (services.isEmpty()) {
         addAlert(Critical, Table, "Unable to determine the compaction services for table "
             + table.tableName() + ", check its compaction dispatcher configuration.");
       }
