@@ -111,6 +111,10 @@ public class BatchInputSplit extends RangeInputSplit {
     long sum = 0;
     for (Range range : ranges) {
       sum += SplitUtils.getRangeLength(range);
+      if (sum < 0) {
+        // the sum overflowed
+        return Long.MAX_VALUE;
+      }
     }
     return sum;
   }

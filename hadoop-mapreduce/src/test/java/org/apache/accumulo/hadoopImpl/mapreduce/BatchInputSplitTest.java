@@ -107,4 +107,13 @@ public class BatchInputSplitTest {
     assertEquals(split.getFetchedColumns(), newSplit.getFetchedColumns());
     assertEquals(split.getIterators(), newSplit.getIterators());
   }
+
+  @Test
+  public void testGetLengthSumOverflow() throws IOException {
+    // the length of this range is positive, but adding it twice overflows
+    Range range = new Range(new Key(new byte[7]), new Key("aaaaaaa"));
+    BatchInputSplit split = new BatchInputSplit("table", TableId.of("1"), List.of(range, range),
+        new String[] {"localhost"});
+    assertEquals(Long.MAX_VALUE, split.getLength());
+  }
 }
