@@ -38,6 +38,7 @@ import org.apache.accumulo.core.data.Range;
 import org.apache.accumulo.core.dataImpl.KeyExtent;
 import org.apache.accumulo.core.fate.FateId;
 import org.apache.accumulo.core.fate.Repo;
+import org.apache.accumulo.core.gc.GcCandidate;
 import org.apache.accumulo.core.metadata.StoredTabletFile;
 import org.apache.accumulo.core.metadata.schema.Ample;
 import org.apache.accumulo.core.metadata.schema.Ample.ConditionalResult.Status;
@@ -71,11 +72,56 @@ public class DeleteRows extends AbstractFateOperation {
 
   @Override
   public Repo<FateEnv> call(FateId fateId, FateEnv env) throws Exception {
+    // Insert gc candidates for files that will be deleted. Must do this before deleting file
+    // references in order for this operation to be idempotent.
+    insertGcCandidates(env.getContext().getAmple(), fateId);
+
     // delete or fence files within the deletion range
     var mergeRange = deleteTabletFiles(env.getContext().getAmple(), fateId);
 
     // merge away empty tablets in the deletion range
     return new MergeTablets(mergeRange.map(data::useMergeRange).orElse(data));
+  }
+
+  private void insertGcCandidates(Ample ample, FateId fateId) {
+    KeyExtent range = data.getOriginalExtent();
+    var opid = TabletOperationId.from(TabletOperationType.MERGING, fateId);
+    try (var tabletsMetadata = ample.readTablets().forTable(range.tableId())
+        .overlapping(range.prevEndRow(), range.endRow()).checkConsistency().build()) {
+      List<GcCandidate> gcCandidates = new ArrayList<>();
+      for (var tabletMetadata : tabletsMetadata) {
+        validateTablet(tabletMetadata, fateId, opid, data.tableId);
+        if (range.contains(tabletMetadata.getExtent())) {
+          // delete range completely contains tablet, so want to insert gc candidates for all files
+          tabletMetadata.getFiles()
+              .forEach(file -> gcCandidates.add(GcCandidate.forTabletFile(file)));
+        } else {
+          // Tablet partially overlaps delete range, need to insert gc candidates for any fenced
+          // files that are completely inside the delete range. Any fenced file that overlaps one of
+          // the following ranges should be kept.
+          final List<Range> ranges = createRangesToKeep(fateId, tabletMetadata, range);
+          Preconditions.checkState(!ranges.isEmpty(),
+              "No ranges found that overlap deletion range.");
+
+          for (var file : tabletMetadata.getFiles()) {
+            boolean allDisjoint = ranges.stream()
+                .allMatch(fenced -> file.hasRange() && file.getRange().clip(fenced, true) == null);
+
+            if (allDisjoint) {
+              // This file does not overlap any of the ranges, therefore it falls completely in the
+              // delete range.
+              gcCandidates.add(GcCandidate.forTabletFile(file));
+            }
+          }
+        }
+
+        if (gcCandidates.size() > 10_000) {
+          ample.putGcFileAndDirCandidates(data.tableId, gcCandidates);
+          gcCandidates.clear();
+        }
+      }
+      ample.putGcFileAndDirCandidates(data.tableId, gcCandidates);
+    }
   }
 
   private Optional<KeyExtent> deleteTabletFiles(Ample ample, FateId fateId) {
@@ -114,7 +160,7 @@ public class DeleteRows extends AbstractFateOperation {
 
           // Create the ranges for fencing the files, this takes the place of
           // chop compactions and splits
-          final List<Range> ranges = createRangesForDeletion(fateId, tabletMetadata, range);
+          final List<Range> ranges = createRangesToKeep(fateId, tabletMetadata, range);
           Preconditions.checkState(!ranges.isEmpty(),
               "No ranges found that overlap deletion range.");
 
@@ -274,8 +320,9 @@ public class DeleteRows extends AbstractFateOperation {
   }
 
   // Instead of splitting or chopping tablets for a delete we instead create ranges
-  // to exclude the portion of the tablet that should be deleted
-  private List<Range> createRangesForDeletion(FateId fateId, TabletMetadata tabletMetadata,
+  // to exclude the portion of the tablet that should be deleted. Returns the ranges of data that
+  // should be kept within a tablet.
+  private List<Range> createRangesToKeep(FateId fateId, TabletMetadata tabletMetadata,
       final KeyExtent deleteRange) {
     final KeyExtent tabletExtent = tabletMetadata.getExtent();
 
