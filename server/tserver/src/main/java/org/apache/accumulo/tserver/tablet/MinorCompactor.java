@@ -107,8 +107,10 @@ public class MinorCompactor extends FileCompactor {
 
           return ret;
         } catch (IOException | ReflectiveOperationException e) {
+          tabletServer.getMinCMetrics().incrementFailed();
           log.warn("MinC failed ({}) to create {} retrying ...", e.getMessage(), outputFileName);
         } catch (RuntimeException e) {
+          tabletServer.getMinCMetrics().incrementFailed();
           // if this is coming from a user iterator, it is possible that the user could change the
           // iterator config and that the minor compaction would succeed
           // If the minor compaction stalls for too long during recovery, it can interfere with

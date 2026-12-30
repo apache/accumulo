@@ -204,11 +204,14 @@ public class ConfigurationTypeHelperTest {
     assertEquals(1, ConfigurationTypeHelper.getNumThreads("1"));
     assertEquals(2, ConfigurationTypeHelper.getNumThreads("2"));
     assertEquals(20, ConfigurationTypeHelper.getNumThreads("20"));
+    assertEquals(0, ConfigurationTypeHelper.getNumThreads("0"));
 
     // availableProcessors can return different results than physical core count on systems that use
     // simultaneous multithreading (SMT).
     int cores = Runtime.getRuntime().availableProcessors();
     assertEquals(cores * 2, ConfigurationTypeHelper.getNumThreads("2C"));
+    assertEquals(cores * 0, ConfigurationTypeHelper.getNumThreads("0C"));
+
   }
 
   @Test
@@ -226,13 +229,10 @@ public class ConfigurationTypeHelperTest {
   }
 
   @Test
-  public void testGetNumberOfThreadsNegativeOrZeroFailure() {
+  public void testGetNumberOfThreadsNegativeFailure() {
     Exception exception = assertThrows(IllegalArgumentException.class,
         () -> ConfigurationTypeHelper.getNumThreads("-1"));
-    assertEquals("Threads value cannot be less than 1", exception.getMessage());
-    exception = assertThrows(IllegalArgumentException.class,
-        () -> ConfigurationTypeHelper.getNumThreads("0"));
-    assertEquals("Threads value cannot be less than 1", exception.getMessage());
+    assertEquals("Threads value cannot be less than 0", exception.getMessage());
   }
 
   @Test

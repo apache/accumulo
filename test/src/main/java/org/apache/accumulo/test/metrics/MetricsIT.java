@@ -30,6 +30,7 @@ import static org.apache.accumulo.core.metrics.Metric.FATE_OPS_THREADS_INACTIVE;
 import static org.apache.accumulo.core.metrics.Metric.FATE_OPS_THREADS_TOTAL;
 import static org.apache.accumulo.core.metrics.Metric.FATE_TYPE_IN_PROGRESS;
 import static org.apache.accumulo.core.metrics.Metric.MANAGER_BALANCER_MIGRATIONS_NEEDED;
+import static org.apache.accumulo.core.metrics.Metric.MINC_FAILED;
 import static org.apache.accumulo.core.metrics.Metric.SCAN_BUSY_TIMEOUT_COUNT;
 import static org.apache.accumulo.core.metrics.Metric.SCAN_RESERVATION_CONFLICT_COUNTER;
 import static org.apache.accumulo.core.metrics.Metric.SCAN_RESERVATION_TOTAL_TIMER;
@@ -83,7 +84,7 @@ import org.apache.accumulo.core.spi.metrics.LoggingMeterRegistryFactory;
 import org.apache.accumulo.minicluster.ServerType;
 import org.apache.accumulo.miniclusterImpl.MiniAccumuloConfigImpl;
 import org.apache.accumulo.test.fate.FateTestUtil;
-import org.apache.accumulo.test.fate.SlowFateSplitManager;
+import org.apache.accumulo.test.fate.custom.SlowFateSplitManager;
 import org.apache.accumulo.test.functional.ConfigurableMacBase;
 import org.apache.accumulo.test.functional.SlowIterator;
 import org.apache.hadoop.conf.Configuration;
@@ -157,7 +158,8 @@ public class MetricsIT extends ConfigurableMacBase implements MetricsProducer {
             COMPACTOR_MAJC_CANCELLED,
             COMPACTOR_MAJC_FAILED,
             COMPACTOR_MAJC_FAILURES_CONSECUTIVE,
-            COMPACTOR_MAJC_FAILURES_TERMINATION
+            COMPACTOR_MAJC_FAILURES_TERMINATION,
+            MINC_FAILED
     );
 
     // add sserver as flaky until scan server included in mini tests.

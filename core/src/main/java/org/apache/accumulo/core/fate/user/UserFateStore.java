@@ -737,8 +737,8 @@ public class UserFateStore<T> extends AbstractFateStore<T> {
 
   private ConditionalWriter createConditionalWriterForFateTable(String tableName)
       throws TableNotFoundException {
-    int maxThreads =
-        context.getConfiguration().getCount(Property.MANAGER_FATE_CONDITIONAL_WRITER_THREADS_MAX);
+    int maxThreads = context.getConfiguration()
+        .getThreadCount(Property.MANAGER_FATE_CONDITIONAL_WRITER_THREADS_MAX);
     ConditionalWriterConfig cwConfig = new ConditionalWriterConfig().setMaxWriteThreads(maxThreads);
     return context.createConditionalWriter(tableName, cwConfig);
   }

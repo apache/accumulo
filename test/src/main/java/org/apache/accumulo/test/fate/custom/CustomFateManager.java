@@ -16,24 +16,28 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-package org.apache.accumulo.test.compaction;
+package org.apache.accumulo.test.fate.custom;
 
-import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.io.IOException;
+import java.util.function.BiFunction;
 
 import org.apache.accumulo.core.cli.ServerOpts;
+import org.apache.accumulo.core.conf.SiteConfiguration;
+import org.apache.accumulo.core.data.ResourceGroupId;
+import org.apache.accumulo.core.fate.Fate;
+import org.apache.accumulo.core.fate.FateStore;
+import org.apache.accumulo.manager.Manager;
+import org.apache.accumulo.manager.tableOps.FateEnv;
+import org.apache.accumulo.server.ServerContext;
 
-public class ExternalDoNothingCompactorNoCancel extends ExternalDoNothingCompactor {
-  ExternalDoNothingCompactorNoCancel(ServerOpts opts, String[] args) {
-    super(opts, args);
+abstract class CustomFateManager extends Manager {
+  protected CustomFateManager(ServerOpts opts,
+      BiFunction<SiteConfiguration,ResourceGroupId,ServerContext> serverContextFactory,
+      String[] args) throws IOException {
+    super(opts, serverContextFactory, args);
   }
 
   @Override
-  protected void startCancelChecker(ScheduledThreadPoolExecutor schedExecutor,
-      long timeBetweenChecks) {}
-
-  public static void main(String[] args) throws Exception {
-    try (var compactor = new ExternalDoNothingCompactorNoCancel(new ServerOpts(), args)) {
-      compactor.runServer();
-    }
-  }
+  protected abstract Fate<FateEnv> createFateInstance(FateEnv env, FateStore<FateEnv> store,
+      ServerContext context);
 }

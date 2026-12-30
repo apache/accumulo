@@ -109,10 +109,8 @@ public class OutputConfigurator extends ConfiguratorBase {
     if (value != null) {
       bwConfig.setTimeout(value, TimeUnit.MILLISECONDS);
     }
-    Integer intValue = BATCH_WRITER_THREADS_MAX.getInteger(props);
-    if (intValue != null) {
-      bwConfig.setMaxWriteThreads(intValue);
-    }
+    int intValue = BATCH_WRITER_THREADS_MAX.getThreads(props);
+    bwConfig.setMaxWriteThreads(intValue);
 
     return bwConfig;
   }

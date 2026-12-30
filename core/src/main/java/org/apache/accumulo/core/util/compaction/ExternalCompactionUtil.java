@@ -264,8 +264,7 @@ public class ExternalCompactionUtil {
           if (future.isDone()) {
             try {
               TExternalCompaction tec = future.get();
-              if (tec != null && tec.getJob() != null
-                  && tec.getJob().getExternalCompactionId() != null) {
+              if (tec != null) {
                 consumer.accept(tec);
               }
             } catch (ExecutionException e) {

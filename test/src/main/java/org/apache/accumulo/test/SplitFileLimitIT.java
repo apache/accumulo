@@ -35,6 +35,7 @@ import org.apache.accumulo.core.data.Mutation;
 import org.apache.accumulo.core.data.TableId;
 import org.apache.accumulo.core.dataImpl.KeyExtent;
 import org.apache.accumulo.core.metadata.schema.TabletMetadata;
+import org.apache.accumulo.core.metadata.schema.UnSplittableMetadata;
 import org.apache.accumulo.server.split.SplitUtils;
 import org.apache.accumulo.test.harness.SharedMiniClusterBase;
 import org.apache.accumulo.test.util.Wait;
@@ -104,7 +105,9 @@ public class SplitFileLimitIT extends SharedMiniClusterBase {
       Wait.waitFor(() -> ctx.getAmple().readTablet(extent).getUnSplittable() != null,
           Wait.MAX_WAIT_MILLIS, 100);
       tm = ctx.getAmple().readTablet(extent);
-      assertEquals(SplitUtils.toUnSplittable(ctx, tm), tm.getUnSplittable());
+      assertEquals(UnSplittableMetadata.Reason.TOO_MANY_FILES, tm.getUnSplittable().getReason());
+      assertTrue(tm.getUnSplittable()
+          .hashEquals(SplitUtils.toUnSplittable(ctx, tm, tm.getUnSplittable().getReason())));
       assertEquals(0, client.tableOperations().listSplits(tableName).size());
 
       // Compacting reduces the file count below the limit, which changes the marker hash, so the

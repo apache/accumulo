@@ -18,12 +18,13 @@
  */
 package org.apache.accumulo.test.functional;
 
+import static org.apache.accumulo.core.metrics.Metric.MINC_FAILED;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.LongAdder;
 
 import org.apache.accumulo.core.client.Accumulo;
 import org.apache.accumulo.core.client.AccumuloClient;
@@ -32,6 +33,7 @@ import org.apache.accumulo.core.client.AccumuloSecurityException;
 import org.apache.accumulo.core.client.BatchWriter;
 import org.apache.accumulo.core.client.IteratorSetting;
 import org.apache.accumulo.core.client.admin.CompactionConfig;
+import org.apache.accumulo.core.client.admin.NewTableConfiguration;
 import org.apache.accumulo.core.clientImpl.ClientContext;
 import org.apache.accumulo.core.conf.Property;
 import org.apache.accumulo.core.data.Mutation;
@@ -45,6 +47,8 @@ import org.apache.accumulo.server.ServerContext;
 import org.apache.accumulo.server.conf.store.TablePropKey;
 import org.apache.accumulo.test.harness.MiniClusterConfigurationCallback;
 import org.apache.accumulo.test.harness.SharedMiniClusterBase;
+import org.apache.accumulo.test.metrics.TestStatsDRegistryFactory;
+import org.apache.accumulo.test.metrics.TestStatsDSink;
 import org.apache.accumulo.test.util.Wait;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.io.Text;
@@ -71,18 +75,50 @@ public class HalfClosedTabletIT extends SharedMiniClusterBase {
     @Override
     public void configureMiniCluster(MiniAccumuloConfigImpl cfg, Configuration coreSite) {
       cfg.getClusterServerConfiguration().setNumDefaultTabletServers(1);
+      configureMetrics(cfg);
     }
 
   }
 
+  private static final LongAdder MINC_FAILURES = new LongAdder();
+  private static TestStatsDSink sink;
+  private static TestStatsDSink.Tailer tailer;
+
+  /**
+   * Must be called before {@link #configureMetrics(MiniAccumuloConfigImpl)}
+   */
+  public static void startMetricsSink() throws Exception {
+    sink = new TestStatsDSink();
+    tailer = sink.tail(MINC_FAILED.getName(),
+        metric -> MINC_FAILURES.add((long) Double.parseDouble(metric.getValue())));
+  }
+
+  public static void configureMetrics(MiniAccumuloConfigImpl cfg) {
+    cfg.setProperty(Property.GENERAL_MICROMETER_ENABLED, "true");
+    cfg.setProperty(Property.GENERAL_MICROMETER_FACTORY, TestStatsDRegistryFactory.class.getName());
+    cfg.setSystemProperties(Map.of(TestStatsDRegistryFactory.SERVER_HOST, "127.0.0.1",
+        TestStatsDRegistryFactory.SERVER_PORT, Integer.toString(sink.getPort())));
+  }
+
+  public static void stopMetricsSink() throws Exception {
+    sink.close();
+    tailer.close();
+  }
+
+  public static long mincFailures() {
+    return MINC_FAILURES.sum();
+  }
+
   @BeforeAll
   public static void startup() throws Exception {
+    startMetricsSink();
     SharedMiniClusterBase.startMiniClusterWithConfig(new HalfClosedTabletITConfiguration());
   }
 
   @AfterAll
   public static void shutdown() throws Exception {
     SharedMiniClusterBase.stopMiniCluster();
+    stopMetricsSink();
   }
 
   @Test
@@ -117,27 +153,24 @@ public class HalfClosedTabletIT extends SharedMiniClusterBase {
       // Need to wait for TabletServer to pickup configuration change
       Thread.sleep(3000);
 
+      final long failuresBefore = mincFailures();
+
       Thread configFixer = new Thread(() -> {
         try {
-          Thread.sleep(3000);
-        } catch (InterruptedException ex) {
-          // ignore exception
-          Thread.currentThread().interrupt();
+          Wait.waitFor(() -> mincFailures() > failuresBefore, 60_000);
+        } finally {
+          removeInvalidClassLoaderContextProperty(client, tableName);
         }
-        removeInvalidClassLoaderContextProperty(client, tableName);
       });
-
-      long t1 = System.nanoTime();
       configFixer.start();
 
       // The split will probably start running w/ bad config that will cause it to get stuck.
       // However once the config is fixed by the background thread it should continue.
       tops.addSplits(tableName, Sets.newTreeSet(List.of(new Text("b"))));
 
-      long t2 = System.nanoTime();
-      // expect that split took at least 3 seconds because that is the time it takes to fix the
-      // config
-      assertTrue(TimeUnit.NANOSECONDS.toMillis(t2 - t1) >= 3000);
+      configFixer.join();
+      assertTrue(mincFailures() > failuresBefore,
+          "minor compaction did not fail with the invalid context");
 
       // offline the table which will unload the tablets. If the context property is not
       // removed above, then this test will fail because the tablets will not be able to be
@@ -159,8 +192,13 @@ public class HalfClosedTabletIT extends SharedMiniClusterBase {
 
       String tableName = getUniqueNames(1)[0];
       final var tops = c.tableOperations();
+      final long failuresBefore = mincFailures();
 
-      tops.create(tableName);
+      // attach at creation so the tserver sees the iterator before the minc starts
+      IteratorSetting setting = new IteratorSetting(50, "error", ErrorThrowingIterator.class);
+      setting.addOption(ErrorThrowingIterator.TIMES, "3");
+      tops.create(tableName,
+          new NewTableConfiguration().attachIterator(setting, EnumSet.of(IteratorScope.minc)));
       final var tid = TableId.of(tops.tableIdMap().get(tableName));
 
       try (BatchWriter bw = c.createBatchWriter(tableName)) {
@@ -169,10 +207,10 @@ public class HalfClosedTabletIT extends SharedMiniClusterBase {
         bw.addMutation(m);
       }
 
-      IteratorSetting setting = new IteratorSetting(50, "error", ErrorThrowingIterator.class);
-      setting.addOption(ErrorThrowingIterator.TIMES, "3");
-      c.tableOperations().attachIterator(tableName, setting, EnumSet.of(IteratorScope.minc));
       c.tableOperations().compact(tableName, new CompactionConfig().setWait(true).setFlush(true));
+
+      Wait.waitFor(() -> mincFailures() >= failuresBefore + 3,
+          "iterator did not fail the minor compaction three times");
 
       // Taking the table offline should succeed normally
       tops.offline(tableName);
@@ -220,9 +258,11 @@ public class HalfClosedTabletIT extends SharedMiniClusterBase {
         bw.addMutation(m);
       }
 
+      final long failuresBefore = mincFailures();
       c.tableOperations().flush(tableName, null, null, false);
 
-      Thread.sleep(5000);
+      Wait.waitFor(() -> mincFailures() > failuresBefore,
+          "minor compaction did not fail with the bad iterator");
 
       // minc should fail, so there should be no files
       FunctionalTestUtils.checkRFiles(c, tableName, 1, 1, 0, 0);

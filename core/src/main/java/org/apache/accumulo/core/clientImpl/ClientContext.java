@@ -254,6 +254,17 @@ public class ClientContext implements AccumuloClient {
    */
   public ClientContext(ClientInfo info, AccumuloConfiguration serverConf,
       UncaughtExceptionHandler ueh) {
+    this(info, serverConf, ueh, createPersistentWatcherPaths());
+  }
+
+  /**
+   * Create a client context with the provided configuration and a set list of Zookeeper paths for
+   * the shared {@link ZooCache} to watch. This reduces the watchers to only paths that are valid
+   * for a specific service.
+   */
+  public ClientContext(ClientInfo info, AccumuloConfiguration serverConf,
+      UncaughtExceptionHandler ueh, Set<String> zooCacheWatcherPaths) {
+
     this.info = info;
     this.hadoopConf = info.getHadoopConf();
 
@@ -273,7 +284,7 @@ public class ClientContext implements AccumuloClient {
     });
 
     this.zooCache = memoize(() -> {
-      var zc = new ZooCache(getZooSession(), createPersistentWatcherPaths());
+      var zc = new ZooCache(getZooSession(), zooCacheWatcherPaths);
       zooCacheCreated.set(true);
       return zc;
     });
@@ -454,10 +465,9 @@ public class ClientContext implements AccumuloClient {
     if (timeout != null) {
       batchWriterConfig.setTimeout(timeout, MILLISECONDS);
     }
-    Integer maxThreads = ClientProperty.BATCH_WRITER_THREADS_MAX.getInteger(props);
-    if (maxThreads != null) {
-      batchWriterConfig.setMaxWriteThreads(maxThreads);
-    }
+    int maxThreads = ClientProperty.BATCH_WRITER_THREADS_MAX.getThreads(props);
+    batchWriterConfig.setMaxWriteThreads(maxThreads);
+
     String durability = ClientProperty.BATCH_WRITER_DURABILITY.getValue(props);
     if (!durability.isEmpty()) {
       batchWriterConfig.setDurability(Durability.valueOf(durability.toUpperCase()));
@@ -516,10 +526,14 @@ public class ClientContext implements AccumuloClient {
     if (!durability.isEmpty()) {
       conditionalWriterConfig.setDurability(Durability.valueOf(durability.toUpperCase()));
     }
-    Integer maxThreads = ClientProperty.CONDITIONAL_WRITER_THREADS_MAX.getInteger(props);
-    if (maxThreads != null) {
-      conditionalWriterConfig.setMaxWriteThreads(maxThreads);
+    int maxThreads = ClientProperty.CONDITIONAL_WRITER_THREADS_MAX.getThreads(props);
+    conditionalWriterConfig.setMaxWriteThreads(maxThreads);
+
+    Long maxMem = ClientProperty.CONDITIONAL_WRITER_MAX_MEMORY.getMemory(props);
+    if (maxMem != null) {
+      conditionalWriterConfig.setMaxMemory(maxMem);
     }
+
     return conditionalWriterConfig;
   }
 
@@ -794,9 +808,8 @@ public class ClientContext implements AccumuloClient {
   public BatchScanner createBatchScanner(String tableName, Authorizations authorizations)
       throws TableNotFoundException {
     ensureOpen();
-    Integer numQueryThreads =
-        ClientProperty.BATCH_SCANNER_NUM_QUERY_THREADS.getInteger(getClientProperties());
-    requireNonNull(numQueryThreads);
+    int numQueryThreads =
+        ClientProperty.BATCH_SCANNER_NUM_QUERY_THREADS.getThreads(getClientProperties());
     return createBatchScanner(tableName, authorizations, numQueryThreads);
   }
 
@@ -1305,12 +1318,11 @@ public class ClientContext implements AccumuloClient {
     });
   }
 
-  private static Set<String> createPersistentWatcherPaths() {
+  protected static Set<String> createPersistentWatcherPaths() {
     return Set.of(Constants.ZCOMPACTORS, Constants.ZGC_LOCK, Constants.ZMANAGER_LOCK,
-        Constants.ZMINI_LOCK, Constants.ZMONITOR_LOCK, Constants.ZNAMESPACES, Constants.ZRECOVERY,
-        Constants.ZSSERVERS, Constants.ZTABLES, Constants.ZTSERVERS, Constants.ZUSERS,
-        RootTable.ZROOT_TABLET, Constants.ZTEST_LOCK, Constants.ZMANAGER_ASSISTANT_LOCK,
-        Constants.ZRESOURCEGROUPS, Constants.ZMANAGER_ASSIGNMENTS);
+        Constants.ZMONITOR_LOCK, Constants.ZNAMESPACES, Constants.ZSSERVERS, Constants.ZTABLES,
+        Constants.ZTSERVERS, RootTable.ZROOT_TABLET, Constants.ZMANAGER_ASSISTANT_LOCK,
+        Constants.ZRESOURCEGROUPS);
   }
 
 }

@@ -140,6 +140,12 @@ public class PropertyTypeTest extends WithTestNames {
   }
 
   @Test
+  public void testTypeTHREAD_COUNT() {
+    valid(null, "0", "256", "15C", Long.toString(Integer.MAX_VALUE));
+    invalid(Long.toString(Integer.MAX_VALUE + 1L), "-65535", "-1", "25CC", "C");
+  }
+
+  @Test
   public void testTypeDURABILITY() {
     valid(null, "none", "log", "flush", "sync");
     invalid("", "other");
@@ -288,6 +294,33 @@ public class PropertyTypeTest extends WithTestNames {
             .replace("'", "\""),
         String.format("{'xyz123':{'%s':9,'%s':8}}", validPool1Ops, validPool2Ops).replace("'",
             "\""));
+
+    var dupeNames = """
+        {\
+          'general': {'*': 1},\
+          'commit': {'COMMIT_COMPACTION': 2},\
+          'commit': {'SYSTEM_SPLIT': 3}\
+        }""";
+    var doubleStar = """
+        {\
+          'general': {'*': 1},\
+          'commit': {'*': 1},\
+          'split': {'SYSTEM_SPLIT': 3}\
+        }""";
+    var duplicates = """
+        {\
+          'general': {'*': 1},\
+          'split': {'SYSTEM_SPLIT': 3},\
+          'mistake': {'SYSTEM_SPLIT,TABLE_EXPORT': 10}\
+        }""";
+    var starWithNothing = """
+        {\
+          'general': {'*': 1},\
+          'all': {'%s': 3}\
+        }""";
+    starWithNothing = starWithNothing.replace("%s", allFateOpsStr);
+    invalid(dupeNames, doubleStar, duplicates, starWithNothing);
+
   }
 
   @Test

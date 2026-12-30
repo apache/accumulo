@@ -117,7 +117,7 @@ public class TServerUtils {
 
     int minThreads = 2;
     if (minThreadProperty != null) {
-      minThreads = config.getCount(minThreadProperty);
+      minThreads = config.getThreadCount(minThreadProperty);
     }
 
     long threadTimeOut = ThreadPools.DEFAULT_TIMEOUT_MILLISECS;

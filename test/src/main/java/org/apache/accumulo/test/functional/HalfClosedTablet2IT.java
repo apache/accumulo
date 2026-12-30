@@ -49,6 +49,7 @@ public class HalfClosedTablet2IT extends SharedMiniClusterBase {
     @Override
     public void configureMiniCluster(MiniAccumuloConfigImpl cfg, Configuration coreSite) {
       cfg.getClusterServerConfiguration().setNumDefaultTabletServers(1);
+      HalfClosedTabletIT.configureMetrics(cfg);
       cfg.setProperty(Property.GENERAL_VOLUME_CHOOSER, DelegatingChooser.class.getName());
       cfg.setProperty("general.custom.volume.chooser.default",
           PreferredVolumeChooser.class.getName());
@@ -59,12 +60,14 @@ public class HalfClosedTablet2IT extends SharedMiniClusterBase {
 
   @BeforeAll
   public static void startup() throws Exception {
+    HalfClosedTabletIT.startMetricsSink();
     SharedMiniClusterBase.startMiniClusterWithConfig(new HalfClosedTablet2ITConfiguration());
   }
 
   @AfterAll
   public static void shutdown() throws Exception {
     SharedMiniClusterBase.stopMiniCluster();
+    HalfClosedTabletIT.stopMetricsSink();
   }
 
   @Test
@@ -96,7 +99,11 @@ public class HalfClosedTablet2IT extends SharedMiniClusterBase {
       // Need to wait for TabletServer to pickup configuration change
       Thread.sleep(3000);
 
+      final long failuresBefore = HalfClosedTabletIT.mincFailures();
       tops.flush(tableName);
+
+      Wait.waitFor(() -> HalfClosedTabletIT.mincFailures() > failuresBefore,
+          "minor compaction did not fail with the invalid context");
 
       // minc should fail until invalid context is removed, so there should be no files
       FunctionalTestUtils.checkRFiles(client, tableName, 1, 1, 0, 0);

@@ -318,6 +318,10 @@ public enum Metric {
   MINC_PAUSED("accumulo.compaction.minc.paused", MetricType.FUNCTION_COUNTER,
       "Number of paused minor compactions.", MetricDocSection.COMPACTION, "Minc Paused", null,
       NUMBER),
+  MINC_FAILED("accumulo.compaction.minc.failed", MetricType.COUNTER,
+      "Number of failed minor compaction attempts, including retries. Repeated failures to create"
+          + " the file name or write to the WAL are only counted once per minor compaction.",
+      MetricDocSection.COMPACTION, "Minc Failed", null, NUMBER),
 
   // Updates (Ingest) Metrics
   UPDATE_ERRORS("accumulo.updates.error", MetricType.GAUGE,

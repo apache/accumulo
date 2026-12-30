@@ -66,10 +66,10 @@ public class TabletNameGenerator {
   }
 
   public static ReferencedTabletFile getNextDataFilenameForMajc(boolean propagateDeletes,
-      ServerContext context, KeyExtent extent, String tabletDir, Consumer<String> dirCreator) {
+      ServerContext context, KeyExtent extent, String tabletDir) {
     String outputFile =
         getNextDataFilename(!propagateDeletes ? FilePrefix.FULL_COMPACTION : FilePrefix.COMPACTION,
-            context, extent, tabletDir, dirCreator).insert().getMetadataPath();
+            context, extent, tabletDir, dir -> {}).insert().getMetadataPath();
     return new ReferencedTabletFile(new Path(outputFile));
   }
 }

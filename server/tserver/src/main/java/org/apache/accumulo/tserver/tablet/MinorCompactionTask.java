@@ -72,6 +72,7 @@ class MinorCompactionTask implements Runnable {
         ReferencedTabletFile tmpFile = null;
         Span span3 = TraceUtil.startSpan(this.getClass(), "start");
         try (Scope scope3 = span3.makeCurrent()) {
+          boolean countedFailure = false;
           while (true) {
             try {
               if (newFile == null) {
@@ -100,7 +101,11 @@ class MinorCompactionTask implements Runnable {
               } else {
                 log.warn("Failed to write to write ahead log {}", e.getMessage(), e);
               }
-
+              // retries have no delay, so only count the first failure to avoid flooding metrics
+              if (!countedFailure) {
+                tablet.getTabletServer().getMinCMetrics().incrementFailed();
+                countedFailure = true;
+              }
             }
           }
         } catch (Exception e) {

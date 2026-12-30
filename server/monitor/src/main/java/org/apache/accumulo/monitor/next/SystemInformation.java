@@ -346,6 +346,7 @@ public class SystemInformation {
     private final AtomicLong totalHostedTablets = new AtomicLong();
     private final AtomicLong totalSuspendedTablets = new AtomicLong();
     private final AtomicLong totalUnassignedTablets = new AtomicLong();
+    private final AtomicLong totalEmptyTablets = new AtomicLong();
     private String tableName;
 
     public TableSummary(String tableName) {
@@ -411,6 +412,9 @@ public class SystemInformation {
     public void addTablet(TabletInformation info, InstanceOverview io) {
       totalEntries.addAndGet(info.getEstimatedEntries());
       io.getNumKVs().addAndGet(info.getEstimatedEntries());
+      if (info.getNumFiles() == 0 && info.getNumWalLogs() == 0) {
+        totalEmptyTablets.incrementAndGet();
+      }
       totalSizeOnDisk.addAndGet(info.getEstimatedSize());
       io.getTotalFileSize().addAndGet(info.getEstimatedSize());
       totalFiles.addAndGet(info.getNumFiles());
@@ -1356,13 +1360,8 @@ public class SystemInformation {
       }
     }
 
-    tablets.forEach((tid, tablets) -> {
-      int empty = 0;
-      for (TabletInformation tablet : tablets) {
-        if (tablet.getEstimatedEntries() == 0) {
-          empty++;
-        }
-      }
+    tables.forEach((tid, tableSummary) -> {
+      var empty = tableSummary.totalEmptyTablets.get();
       if (empty > 0) {
         try {
           addAlert(Info, Table, "Table " + ctx.getQualifiedTableName(tid) + " may have " + empty
@@ -1425,9 +1424,9 @@ public class SystemInformation {
             if (mr != null) {
               for (final ByteBuffer binary : mr.getMetrics()) {
                 fm = FMetric.getRootAsFMetric(binary, fm);
-                final String metricName = flatbuffer.name();
+                final String metricName = fm.name();
                 if (metricName.equals(Metric.COMPACTOR_MAJC_IN_PROGRESS.getName())) {
-                  if (getMetricValue(flatbuffer).longValue() == 1) {
+                  if (getMetricValue(fm).longValue() == 0) {
                     idleCompactors++;
                   }
                   break;
@@ -1437,7 +1436,7 @@ public class SystemInformation {
           }
           if (idleCompactors > 0) {
             addAlert(High, Resource, "Compactor group " + rg + " has queued jobs and "
-                + idleCompactors + " compactors.");
+                + idleCompactors + " idle compactors.");
           }
         }
       }

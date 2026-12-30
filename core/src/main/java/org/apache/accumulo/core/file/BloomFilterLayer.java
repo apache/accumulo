@@ -200,7 +200,7 @@ public class BloomFilterLayer {
 
     BloomFilterLoader(final FileSKVIterator reader, AccumuloConfiguration acuconf) {
 
-      maxLoadThreads = acuconf.getCount(Property.TSERV_BLOOM_LOAD_MAXCONCURRENT);
+      maxLoadThreads = acuconf.getThreadCount(Property.TSERV_BLOOM_LOAD_MAXCONCURRENT);
 
       loadThreshold = acuconf.getCount(Property.TABLE_BLOOM_LOAD_THRESHOLD);
 

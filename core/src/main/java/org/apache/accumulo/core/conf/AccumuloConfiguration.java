@@ -385,6 +385,21 @@ public abstract class AccumuloConfiguration implements Iterable<Entry<String,Str
   }
 
   /**
+   * Gets a property of type {@link PropertyType#THREAD_COUNT}, interpreting the value properly (as
+   * an integer).
+   *
+   * @param property property to get
+   * @return property value
+   * @throws IllegalArgumentException if the property is of the wrong type
+   */
+  public int getThreadCount(Property property) {
+    checkType(property, PropertyType.THREAD_COUNT);
+
+    String countString = get(property);
+    return ConfigurationTypeHelper.getNumThreads(countString);
+  }
+
+  /**
    * Gets a property of type {@link PropertyType#PATH} or {@link PropertyType#ABSOLUTEPATH}.
    *
    * @param property property to get
@@ -456,12 +471,12 @@ public abstract class AccumuloConfiguration implements Iterable<Entry<String,Str
         String prop =
             Property.SSERV_SCAN_EXECUTORS_PREFIX.getKey() + name + "." + SCAN_EXEC_THREADS;
         String val = getAllPropertiesWithPrefix(Property.SSERV_SCAN_EXECUTORS_PREFIX).get(prop);
-        return Integer.parseInt(val);
+        return ConfigurationTypeHelper.getNumThreads(val);
       } else {
         String prop =
             Property.TSERV_SCAN_EXECUTORS_PREFIX.getKey() + name + "." + SCAN_EXEC_THREADS;
         String val = getAllPropertiesWithPrefix(Property.TSERV_SCAN_EXECUTORS_PREFIX).get(prop);
-        return Integer.parseInt(val);
+        return ConfigurationTypeHelper.getNumThreads(val);
       }
     }
   }
@@ -599,7 +614,7 @@ public abstract class AccumuloConfiguration implements Iterable<Entry<String,Str
         String val = subEntry.getValue();
 
         if (opt.equals(SCAN_EXEC_THREADS)) {
-          threads = Integer.parseInt(val);
+          threads = ConfigurationTypeHelper.getNumThreads(val);
         } else if (opt.equals(SCAN_EXEC_PRIORITY)) {
           prio = Integer.parseInt(val);
         } else if (opt.equals(SCAN_EXEC_PRIORITIZER)) {
@@ -615,8 +630,10 @@ public abstract class AccumuloConfiguration implements Iterable<Entry<String,Str
         }
       }
 
-      Preconditions.checkArgument(threads != null && threads > 0,
-          "Scan resource %s incorrectly specified threads", name);
+      Preconditions.checkArgument(threads != null,
+          "Scan resource %s is missing required option: %s", name, SCAN_EXEC_THREADS);
+      Preconditions.checkArgument(threads > 0, "Scan resource %s must have at least 1 thread",
+          name);
 
       scanResources.add(new ScanExecutorConfig(name, threads,
           prio == null ? OptionalInt.empty() : OptionalInt.of(prio),

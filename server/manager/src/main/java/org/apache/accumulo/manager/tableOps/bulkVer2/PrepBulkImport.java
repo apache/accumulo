@@ -264,6 +264,7 @@ public class PrepBulkImport extends AbstractBulkFateOperation {
 
     if (bulkInfo.useFilesInPlace) {
       bulkInfo.bulkDir = bulkInfo.sourceDir;
+      env.getContext().getAmple().addBulkLoadInProgressFlag(new Path(bulkInfo.bulkDir), fateId);
       return new LoadFiles(bulkInfo);
     } else {
       VolumeManager fs = env.getVolumeManager();

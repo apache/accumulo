@@ -100,6 +100,7 @@ import org.apache.accumulo.core.manager.thrift.ManagerClientService;
 import org.apache.accumulo.core.manager.thrift.ManagerGoalState;
 import org.apache.accumulo.core.manager.thrift.ManagerState;
 import org.apache.accumulo.core.manager.thrift.TabletServerStatus;
+import org.apache.accumulo.core.metadata.RootTable;
 import org.apache.accumulo.core.metadata.SystemTables;
 import org.apache.accumulo.core.metadata.TServerInstance;
 import org.apache.accumulo.core.metadata.schema.Ample.DataLevel;
@@ -480,7 +481,16 @@ public class Manager extends AbstractServer
   }
 
   public static void main(String[] args) throws Exception {
-    AbstractServer.startServer(new Manager(new ServerOpts(), ServerContext::new, args), log);
+    AbstractServer.startServer(new Manager(new ServerOpts(), args), log);
+  }
+
+  protected Manager(ServerOpts opts, String[] args) throws IOException {
+    this(opts, (siteConfig, rg) -> new ServerContext(siteConfig, rg,
+        Set.of(Constants.ZUSERS, Constants.ZNAMESPACES, Constants.ZTABLES, RootTable.ZROOT_TABLET,
+            Constants.ZRESOURCEGROUPS, Constants.ZCOMPACTORS, Constants.ZSSERVERS,
+            Constants.ZTSERVERS, Constants.ZMANAGER_LOCK, Constants.ZMANAGER_ASSISTANT_LOCK,
+            Constants.ZMANAGER_ASSIGNMENTS, Constants.ZRECOVERY, Constants.ZADMIN_LOCK)),
+        args);
   }
 
   protected Manager(ServerOpts opts,
@@ -797,7 +807,7 @@ public class Manager extends AbstractServer
   private SortedMap<TServerInstance,TabletServerStatus>
       gatherTableInformation(Set<TServerInstance> currentServers) {
     final long rpcTimeout = getConfiguration().getTimeInMillis(Property.GENERAL_RPC_TIMEOUT);
-    int threads = getConfiguration().getCount(Property.MANAGER_STATUS_THREAD_POOL_SIZE);
+    int threads = getConfiguration().getThreadCount(Property.MANAGER_STATUS_THREAD_POOL_SIZE);
     long start = System.currentTimeMillis();
     final SortedMap<TServerInstance,TabletServerStatus> result = new ConcurrentSkipListMap<>();
     final RateLimiter shutdownServerRateLimiter = RateLimiter.create(MAX_SHUTDOWNS_PER_SEC);

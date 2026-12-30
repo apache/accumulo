@@ -418,6 +418,7 @@ public class Tablet extends TabletBase {
             new DataFileValue(stats.getFileSize(), stats.getEntriesWritten()), commitSession,
             flushId, mincReason);
       } catch (RuntimeException e) {
+        getTabletServer().getMinCMetrics().incrementFailed();
         final ServiceLock tserverLock = tabletServer.getLock();
         if (tserverLock == null || !tserverLock.verifyLockAtSource()) {
           log.error("Minor compaction of {} has failed and TabletServer lock does not exist."
@@ -1596,6 +1597,7 @@ public class Tablet extends TabletBase {
         }
         break;
       } catch (IOException ioe) {
+        getTabletServer().getMinCMetrics().incrementFailed();
         log.warn("Tablet {} failed to rename {} after MinC, will retry in 60 secs...", getExtent(),
             newDatafile, ioe);
         sleepUninterruptibly(1, MINUTES);
