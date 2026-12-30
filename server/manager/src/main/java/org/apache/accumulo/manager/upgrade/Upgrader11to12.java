@@ -120,7 +120,7 @@ import org.slf4j.LoggerFactory;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Preconditions;
 
-//TODO when removing this class, also remove MetadataSchema.Upgrader11to12
+//TODO when removing this class, also remove MetadataSchema.Upgrader11to12 *
 public class Upgrader11to12 implements Upgrader {
 
   interface MutationWriter {
