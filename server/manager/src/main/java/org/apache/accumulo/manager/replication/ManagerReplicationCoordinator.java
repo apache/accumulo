@@ -66,7 +66,7 @@ public class ManagerReplicationCoordinator implements ReplicationCoordinator.Ifa
   public String getServicerAddress(String remoteTableId, TCredentials creds)
       throws ReplicationCoordinatorException, TException {
     try {
-      security.authenticateUser(manager.getContext().rpcCreds(), creds);
+      security.authenticateUser(creds, creds);
     } catch (ThriftSecurityException e) {
       log.error("{} failed to authenticate for replication to {}", creds.getPrincipal(),
           remoteTableId);
