@@ -53,12 +53,15 @@ public class ReplicationServicerHandler implements Iface {
       throws TException {
     TableId tableId = TableId.of(tableIdStr);
     log.debug("Got replication request to tableID {} with {} edits", tableId, data.getEditsSize());
-    tabletServer.getContext().getSecurityOperation()
-        .authenticateUser(tabletServer.getContext().rpcCreds(), tcreds);
 
     String tableName;
 
     try {
+      if (!tabletServer.getContext().getSecurityOperation().canWrite(tcreds, tableId,
+          tabletServer.getContext().getNamespaceId(tableId))) {
+        throw new RemoteReplicationException(RemoteReplicationErrorCode.CANNOT_AUTHENTICATE,
+            tcreds.getPrincipal() + " cannot write to table " + tableId);
+      }
       tableName = tabletServer.getContext().getTableName(tableId);
     } catch (TableNotFoundException e) {
       log.error("Could not find table with id {}", tableId);
