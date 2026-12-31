@@ -86,7 +86,6 @@ public class DelegatingChooserTest {
 
       @Override
       public Scope getChooserScope() {
-        // TODO Auto-generated method stub
         return Scope.TABLE;
       }
 
