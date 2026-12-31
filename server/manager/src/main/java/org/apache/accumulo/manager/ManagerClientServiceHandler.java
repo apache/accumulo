@@ -219,8 +219,6 @@ public class ManagerClientServiceHandler implements ManagerClientService.Iface {
           break;
         }
 
-        // TODO detect case of table offline AND tablets w/ logs? - ACCUMULO-1296
-
         if (tabletCount == 0 && !context.tableNodeExists(tableId)) {
           throw new ThriftTableOperationException(tableId.canonical(), null, TableOperation.FLUSH,
               TableOperationExceptionType.NOTFOUND, null);
