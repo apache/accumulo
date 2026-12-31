@@ -144,7 +144,6 @@ public class DelegatingChooser implements VolumeChooser {
         // no change; return the old one
         return previousChooser;
       } else if (previousChooser == null) {
-        // TODO stricter definition of when the updated property is used, ref ACCUMULO-3412
         // don't log change if this is the first use
         log.trace("Change detected for {} for {}", property, key);
       }
