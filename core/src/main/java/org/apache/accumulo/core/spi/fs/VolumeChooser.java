@@ -36,6 +36,30 @@ import org.apache.accumulo.core.conf.Property;
  *
  * Note: The default VolumeChooser implementation is set by {@link Property#GENERAL_VOLUME_CHOOSER}.
  *
+ * <p>
+ * Starting in Accumulo 4.0.0 subvolumes are supported only when choosing for scope TABLE. A
+ * subvolume is when the chooser adds a directory to one of the volume choices. For example if a
+ * volume chooser were given the set {@code [file://vol1, file://vol2]} and it returned
+ * {@code file://vol1/123} then {@code /123} would be treated as a subvolume. Accumulo treats
+ * subvolumes differently, it does not create per table and per tablet directories under them.
+ * Instead, it places new tablet files directly under a subvolume. When using subvolumes Accumulo
+ * will place the table id in the file name for informational purposes because subvolumes could
+ * contain files from many tables. See {@link RandomSubvolumeChooser} as an example. The following
+ * are use cases of subvolumes.
+ *
+ * <ul>
+ * <li>Avoid DFS limitations on the number of directories. When not using subvolumes, Accumulo will
+ * create a directory per table per tablet. For a table with many tablets, this could cause problems
+ * for some FS implementations. Using subvolumes tablet files can be spread across a fixed number of
+ * directories.</li>
+ * <li>Leverage performance partitioning offered by some S3 like DFS implementations. If the same
+ * subvolume scheme is used for all tables then it could offer an expected place in the path where
+ * partitions can be created for performance reasons.</li>
+ * <li>Avoids Accumulo having to manage the lifecycle of per table and per tablet directories. A
+ * table only using subvolumes should never create any per tablet directories.</li>
+ * </ul>
+ *
+ *
  * @since 2.1.0
  */
 public interface VolumeChooser {

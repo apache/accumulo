@@ -73,16 +73,17 @@ public class VolumeManagerImplTest {
     final String vol2 = "hdfs://127.0.0.1/accumulo/vol2/";
     final String vol3 = "hdfs://10.0.0.1/accumulo";
     final String vol4 = "hdfs://10.0.0.2//data//accumulo//";
+    final String vol5 = "hdfs://10.0.0.2/data/acc";
 
     ConfigurationCopy conf = new ConfigurationCopy();
-    conf.set(Property.INSTANCE_VOLUMES, String.join(",", vol1, vol2, vol3, vol4));
+    conf.set(Property.INSTANCE_VOLUMES, String.join(",", vol1, vol2, vol3, vol4, vol5));
     conf.set(Property.GENERAL_VOLUME_CHOOSER, Property.GENERAL_VOLUME_CHOOSER.getDefaultValue());
 
     var vm = (VolumeManagerImpl) VolumeManagerImpl.get(conf, hadoopConf);
 
     assertEquals(new Path(vol1).toString(), new Path(vm.getFirst().toString()).toString());
 
-    for (var vol : List.of(vol1, vol2, vol3, vol4)) {
+    for (var vol : List.of(vol1, vol2, vol3, vol4, vol5)) {
       var volPath = new Path(vol);
       assertEquals(volPath, new Path(vm.findVolume(volPath).toString()));
       var tabletFile = new Path(vol + "/tables/10/t-9000/F00002.rf");
@@ -98,6 +99,34 @@ public class VolumeManagerImplTest {
       var tabletFile = new Path(nonexistent + "/tables/10/t-9000/F00002.rf");
       assertNull(vm.findVolume(tabletFile));
     }
+  }
+
+  @Test
+  public void testFindVolumeBug() throws Exception {
+    final String vol1 = "hdfs://10.0.0.1/accumulo";
+    final String vol2 = "hdfs://10.0.0.1/accumulo/000";
+    final String vol3 = "hdfs://10.0.0.1/accumulo/001";
+    final String vol4 = "hdfs://10.0.0.1/accumulo/010";
+    final String vol5 = "hdfs://10.0.0.1/accumulo/011";
+
+    ConfigurationCopy conf = new ConfigurationCopy();
+    conf.set(Property.INSTANCE_VOLUMES, String.join(",", vol1, vol2, vol3, vol4, vol5));
+    conf.set(Property.GENERAL_VOLUME_CHOOSER, Property.GENERAL_VOLUME_CHOOSER.getDefaultValue());
+
+    var vm = (VolumeManagerImpl) VolumeManagerImpl.get(conf, hadoopConf);
+
+    assertEquals(new Path(vol1),
+        vm.findVolume(new Path("hdfs://10.0.0.1/accumulo/00011010")).getPath());
+    assertEquals(new Path(vol1),
+        vm.findVolume(new Path("hdfs://10.0.0.1/accumulo/00111010")).getPath());
+    assertEquals(new Path(vol1),
+        vm.findVolume(new Path("hdfs://10.0.0.1/accumulo/01011010")).getPath());
+    assertEquals(new Path(vol1),
+        vm.findVolume(new Path("hdfs://10.0.0.1/accumulo/01111010")).getPath());
+    assertEquals(new Path(vol1),
+        vm.findVolume(new Path("hdfs://10.0.0.1/accumulo/11111010")).getPath());
+    assertEquals(new Path(vol1), vm.findVolume(new Path("hdfs://10.0.0.1/accumulo")).getPath());
+    assertEquals(new Path(vol2), vm.findVolume(new Path("hdfs://10.0.0.1/accumulo/000")).getPath());
   }
 
   @Test

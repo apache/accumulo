@@ -46,23 +46,24 @@ public class TabletNameGenerator {
     }
   }
 
-  public static String chooseTabletDir(ServerContext context, KeyExtent extent, String dirName,
-      Consumer<String> dirCreator) {
-    VolumeChooserEnvironment chooserEnv =
-        new VolumeChooserEnvironmentImpl(extent.tableId(), extent.endRow(), context);
-    String dirUri = context.getVolumeManager().choose(chooserEnv, context.getBaseUris())
-        + Constants.HDFS_TABLES_DIR + Path.SEPARATOR + extent.tableId() + Path.SEPARATOR + dirName;
-    dirCreator.accept(dirUri);
-    return dirUri;
-  }
-
   public static ReferencedTabletFile getNextDataFilename(FilePrefix prefix, ServerContext context,
       KeyExtent extent, String dirName, Consumer<String> dirCreator) {
     String extension =
         FileOperations.getNewFileExtension(context.getTableConfiguration(extent.tableId()));
-    return new ReferencedTabletFile(
-        new Path(chooseTabletDir(context, extent, dirName, dirCreator) + "/" + prefix.getPrefix()
-            + context.getUniqueNameAllocator().getNextName() + "." + extension));
+    VolumeChooserEnvironment chooserEnv =
+        new VolumeChooserEnvironmentImpl(extent.tableId(), extent.endRow(), context);
+    var choice = context.getVolumeManager().choose(chooserEnv, context.getBaseUris());
+    String dirUri;
+    String filename = prefix.getPrefix() + context.getUniqueNameAllocator().getNextName();
+    if (choice.subvolume().isEmpty()) {
+      dirUri = choice + Constants.HDFS_TABLES_DIR + Path.SEPARATOR + extent.tableId()
+          + Path.SEPARATOR + dirName;
+    } else {
+      dirUri = choice.volume() + Constants.SUB_VOLS_DIR + choice.subvolume();
+      filename = filename + "-" + extent.tableId();
+    }
+    dirCreator.accept(dirUri);
+    return new ReferencedTabletFile(new Path(dirUri + "/" + filename + "." + extension));
   }
 
   public static ReferencedTabletFile getNextDataFilenameForMajc(boolean propagateDeletes,

@@ -23,21 +23,30 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeSet;
+import java.util.function.Predicate;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import org.apache.accumulo.core.Constants;
 import org.apache.accumulo.core.client.Accumulo;
 import org.apache.accumulo.core.client.AccumuloClient;
 import org.apache.accumulo.core.client.BatchWriter;
 import org.apache.accumulo.core.client.Scanner;
+import org.apache.accumulo.core.client.admin.CompactionConfig;
 import org.apache.accumulo.core.client.admin.NewTableConfiguration;
+import org.apache.accumulo.core.clientImpl.ClientContext;
 import org.apache.accumulo.core.conf.Property;
 import org.apache.accumulo.core.data.Key;
 import org.apache.accumulo.core.data.Mutation;
@@ -48,11 +57,14 @@ import org.apache.accumulo.core.metadata.schema.TabletMetadata.ColumnType;
 import org.apache.accumulo.core.security.Authorizations;
 import org.apache.accumulo.core.spi.fs.DelegatingChooser;
 import org.apache.accumulo.core.spi.fs.PreferredVolumeChooser;
+import org.apache.accumulo.core.spi.fs.RandomSubvolumeChooser;
 import org.apache.accumulo.core.spi.fs.RandomVolumeChooser;
 import org.apache.accumulo.core.spi.fs.VolumeChooserEnvironment.Scope;
+import org.apache.accumulo.core.volume.Volume;
 import org.apache.accumulo.miniclusterImpl.MiniAccumuloConfigImpl;
 import org.apache.accumulo.server.log.WalStateManager;
 import org.apache.accumulo.test.functional.ConfigurableMacBase;
+import org.apache.accumulo.test.util.Wait;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.Path;
 import org.apache.hadoop.fs.RawLocalFileSystem;
@@ -311,6 +323,101 @@ public class VolumeChooserIT extends ConfigurableMacBase {
       allLogs.stream().map(wal -> wal.path().toString()).forEach(path -> {
         assertTrue(path.startsWith(volume), () -> path + " did not contain " + volume);
       });
+    }
+  }
+
+  @Test
+  public void testSubvolumes() throws Exception {
+
+    String namespace = "ns_" + getUniqueNames(1)[0];
+    String tableName = namespace + "." + testName();
+
+    try (AccumuloClient client = Accumulo.newClient().from(getClientProperties()).build()) {
+      client.namespaceOperations().create(namespace);
+      client.namespaceOperations().setProperty(namespace, PERTABLE_CHOOSER_PROP,
+          RandomSubvolumeChooser.class.getName());
+
+      client.instanceOperations().setProperty(RandomSubvolumeChooser.RADIX_PROP, "4");
+      client.instanceOperations().setProperty(RandomSubvolumeChooser.NUMERALS_PROP, "5");
+
+      client.tableOperations().create(tableName, new NewTableConfiguration()
+          .setProperties(Map.of(Property.TABLE_MAJC_RATIO.getKey(), "10")));
+
+      List<String> expectedRows = new ArrayList<>();
+      for (int i = 0; i < 10; i++) {
+        try (var writer = client.createBatchWriter(tableName)) {
+          String row = "i" + i;
+          Mutation m = new Mutation(row);
+          m.put("", "", "");
+          writer.addMutation(m);
+          expectedRows.add(row);
+        }
+        client.tableOperations().flush(tableName, null, null, true);
+      }
+
+      var ctx = (ClientContext) client;
+      var tableId = ctx.getTableId(tableName);
+
+      String regex = Constants.SUB_VOLS_DIR + "/[0123]{5}/[AF][0-9a-z]+-" + tableId + "[.]rf";
+      Predicate<String> subVolCheck = Pattern.compile(regex).asPredicate();
+
+      List<Path> files = new ArrayList<>();
+      try (var tablets = ctx.getAmple().readTablets().forTable(ctx.getTableId(tableName)).build()) {
+        tablets.forEach(tm -> {
+          assertEquals(10, tm.getFiles().size());
+          tm.getFiles().forEach(f -> {
+            assertTrue(subVolCheck.test(f.getNormalizedPathStr()),
+                () -> f + " did not match " + regex);
+            files.add(f.getPath());
+          });
+        });
+      }
+
+      // ensure scan works for tablets w/ subvolumes
+      try (var scanner = client.createScanner(tableName)) {
+        List<String> seenRows = new ArrayList<>();
+        scanner.forEach((k, v) -> seenRows.add(k.getRowData().toString()));
+        assertEquals(expectedRows, seenRows);
+      }
+
+      client.tableOperations().compact(tableName, new CompactionConfig().setWait(true));
+
+      var fs = getCluster().getFileSystem();
+      Predicate<Path> existsCheck = p -> {
+        try {
+          return fs.exists(p);
+        } catch (IOException e) {
+          throw new UncheckedIOException(e);
+        }
+      };
+      // ensure GC deletes files in subvolumes
+      Wait.waitFor(() -> files.stream().noneMatch(existsCheck));
+
+      // ensure no per table dirs were created
+      assertTrue(getServerContext().getVolumeManager().getVolumes().stream().map(Volume::getPath)
+          .noneMatch(p -> existsCheck.test(new Path(p, Constants.TABLE_DIR + "/" + tableId))));
+
+      try (var scanner = client.createScanner(tableName)) {
+        List<String> seenRows = new ArrayList<>();
+        scanner.forEach((k, v) -> seenRows.add(k.getRowData().toString()));
+        assertEquals(expectedRows, seenRows);
+      }
+
+      files.clear();
+      try (var tablets = ctx.getAmple().readTablets().forTable(ctx.getTableId(tableName)).build()) {
+        tablets.forEach(tm -> {
+          assertEquals(1, tm.getFiles().size());
+          tm.getFiles().forEach(f -> {
+            assertTrue(subVolCheck.test(f.getNormalizedPathStr()),
+                () -> f + " did not match " + regex);
+            files.add(f.getPath());
+          });
+        });
+      }
+
+      client.tableOperations().delete(tableName);
+
+      Wait.waitFor(() -> files.stream().noneMatch(existsCheck));
     }
   }
 }

@@ -203,7 +203,15 @@ public interface VolumeManager extends AutoCloseable {
   FileStatus[] globStatus(Path path) throws IOException;
 
   // decide on which of the given locations to create a new file
-  String choose(org.apache.accumulo.core.spi.fs.VolumeChooserEnvironment env, Set<String> options);
+  record VolumeChoice(String volume, String subvolume) {
+    @Override
+    public String toString() {
+      return volume + subvolume;
+    }
+  }
+
+  VolumeChoice choose(org.apache.accumulo.core.spi.fs.VolumeChooserEnvironment env,
+      Set<String> options);
 
   // return all valid locations to create a new file
   Set<String> choosable(org.apache.accumulo.core.spi.fs.VolumeChooserEnvironment env,
